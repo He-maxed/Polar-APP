@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,11 +59,17 @@ fun ActivityView(
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     val scrollState = rememberScrollState()
 
-    val steps = activityData?.steps ?: 0
-    val distance = activityData?.distanceMeters ?: 0
-    val velocity = String.format(Locale.US, "%.2f", activityData?.currentVelocityKmh ?: 0f)
+    val hasRealAccelData = activityData != null && activityData.velocityTimeSeries.isNotEmpty()
+    val stepsText = if (hasRealAccelData) "${activityData!!.steps}" else "N/A"
+    val distanceText = if (hasRealAccelData) "${activityData!!.distanceMeters} m" else "N/A"
+    val velocityText = if (hasRealAccelData) {
+        String.format(Locale.US, "%.2f km/h", activityData!!.currentVelocityKmh)
+    } else "N/A"
 
     Column(
         modifier = modifier
@@ -94,7 +101,7 @@ fun ActivityView(
                 color = ClinicalTextPrimary
             )
         }
-        // Physical Activity Card (Screenshot 5)
+        // Physical Activity Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -123,9 +130,9 @@ fun ActivityView(
                 }
 
                 // 3 Metrics Rows: Steps, Distance, Velocity
-                ActivityMetricRow(label = "Steps:", value = "$steps")
-                ActivityMetricRow(label = "Distance:", value = "$distance m")
-                ActivityMetricRow(label = "Velocity:", value = "$velocity km/h")
+                ActivityMetricRow(label = "Steps:", value = stepsText)
+                ActivityMetricRow(label = "Distance:", value = distanceText)
+                ActivityMetricRow(label = "Velocity:", value = velocityText)
 
                 // Legend at top of chart
                 Row(
@@ -170,7 +177,7 @@ fun ActivityView(
             }
         }
 
-        // Heart Zones Card (Screenshot 5)
+        // Heart Zones Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -204,19 +211,30 @@ fun ActivityView(
                     color = ClinicalTextSecondary
                 )
 
-                // Recovery Zone Row
-                ZoneDistributionBar(
-                    zoneName = "Recovery",
-                    blueValue = 32,
-                    redValue = 68
-                )
-
-                // Rest Zone Row
-                ZoneDistributionBar(
-                    zoneName = "Rest",
-                    blueValue = 68,
-                    redValue = 32
-                )
+                val hasRealZones = hasRealAccelData &&
+                    (activityData!!.extrasystoleRestPercent > 0 || activityData.extrasystoleRecoveryPercent > 0)
+                if (hasRealZones) {
+                    val rec = activityData!!.extrasystoleRecoveryPercent
+                    val rest = activityData.extrasystoleRestPercent
+                    ZoneDistributionBar(
+                        zoneName = "Recovery",
+                        blueValue = rec,
+                        redValue = rest
+                    )
+                    ZoneDistributionBar(
+                        zoneName = "Rest",
+                        blueValue = rest,
+                        redValue = rec
+                    )
+                } else {
+                    ActivityMetricRow(label = "Recovery zone:", value = "N/A")
+                    ActivityMetricRow(label = "Rest zone:", value = "N/A")
+                    Text(
+                        text = "N/A — Polar H10 accelerometer motion & zone telemetry not active.",
+                        fontSize = 11.sp,
+                        color = ClinicalTextSecondary
+                    )
+                }
             }
         }
     }
@@ -398,6 +416,18 @@ private fun ActivityChartCanvas(
                 val x = leftMargin + fracX * plotW - 14f
                 drawContext.canvas.nativeCanvas.drawText(lbl, x, h - 4f, paint)
             }
+        } else {
+            val emptyPaint = android.graphics.Paint().apply {
+                color = android.graphics.Color.rgb(96, 112, 128)
+                textSize = 23f
+                isAntiAlias = true
+            }
+            drawContext.canvas.nativeCanvas.drawText(
+                "N/A — Polar H10 accelerometer stream not active",
+                leftMargin + 10f,
+                10f + plotH / 2f,
+                emptyPaint
+            )
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +19,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material3.AlertDialog
@@ -59,10 +62,16 @@ import java.util.Locale
 fun SavedSessionsView(
     sessions: List<RecordingSessionEntity>,
     onSelectSession: (RecordingSessionEntity) -> Unit,
+    onOpenHolterReport: (RecordingSessionEntity) -> Unit = {},
     onDeleteSession: (RecordingSessionEntity) -> Unit = {},
+    lastExportFolder: String? = null,
+    onExportCurrentFolder: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     var sessionToDelete by remember { mutableStateOf<RecordingSessionEntity?>(null) }
 
     if (sessionToDelete != null) {
@@ -144,6 +153,51 @@ fun SavedSessionsView(
             )
         }
 
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = ClinicalSurface)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Folder Export: Holter/<YYYY-MM-DD>/",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ClinicalTextPrimary
+                    )
+                    Text(
+                        text = lastExportFolder?.let { "Last saved: $it" }
+                            ?: "Saves ECG_, ACC_, and HR_ CSV files sorted by timestamp.",
+                        fontSize = 11.sp,
+                        color = ClinicalTextSecondary
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onExportCurrentFolder,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("btn_export_holter_folder")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FileDownload,
+                        contentDescription = "Export ECG, ACC, and HR CSV files",
+                        tint = MedicalTeal,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Export", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
         if (sessions.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -165,6 +219,7 @@ fun SavedSessionsView(
                     SessionRowItem(
                         session = session,
                         onClick = { onSelectSession(session) },
+                        onOpenReport = { onOpenHolterReport(session) },
                         onDelete = { sessionToDelete = session }
                     )
                 }
@@ -177,6 +232,7 @@ fun SavedSessionsView(
 private fun SessionRowItem(
     session: RecordingSessionEntity,
     onClick: () -> Unit,
+    onOpenReport: () -> Unit,
     onDelete: () -> Unit
 ) {
     val sdf = SimpleDateFormat("MMM dd, yyyy - HH:mm:ss", Locale.getDefault())
@@ -224,6 +280,17 @@ private fun SessionRowItem(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onOpenReport,
+                    modifier = Modifier.testTag("btn_report_session_${session.sessionId}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Assessment,
+                        contentDescription = "Open Holter Report",
+                        tint = MedicalTeal,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
                 IconButton(
                     onClick = onDelete,
                     modifier = Modifier.testTag("btn_delete_session_${session.sessionId}")

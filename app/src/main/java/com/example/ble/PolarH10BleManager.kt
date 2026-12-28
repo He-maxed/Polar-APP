@@ -13,14 +13,13 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import com.example.dsp.EcgFilter
 import com.example.model.EcgSample
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -51,7 +50,9 @@ sealed class BleConnectionState {
  */
 class PolarH10BleManager(private val context: Context) {
 
-    private val scope = CoroutineScope(Dispatchers.Default + Job())
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob() + kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
+        Log.w(TAG, "PolarH10BleManager coroutine caught safely: ${t.message}", t)
+    })
 
     private val _connectionState = MutableStateFlow<BleConnectionState>(BleConnectionState.Disconnected)
     val connectionState: StateFlow<BleConnectionState> = _connectionState.asStateFlow()
@@ -62,7 +63,14 @@ class PolarH10BleManager(private val context: Context) {
     private val _currentHeartRate = MutableStateFlow(0)
     val currentHeartRate: StateFlow<Int> = _currentHeartRate.asStateFlow()
 
-    private val _liveSampleFlow = MutableSharedFlow<EcgSample>(replay = 100)
+    private val _skinContactStatus = MutableStateFlow<Boolean?>(null)
+    val skinContactStatus: StateFlow<Boolean?> = _skinContactStatus.asStateFlow()
+
+    private val _liveSampleFlow = MutableSharedFlow<EcgSample>(
+        replay = 100,
+        extraBufferCapacity = 8192,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
+    )
     val liveSampleFlow: SharedFlow<EcgSample> = _liveSampleFlow.asSharedFlow()
 
     private val _availableDevices = MutableStateFlow<List<BluetoothDevice>>(emptyList())
@@ -70,6 +78,14 @@ class PolarH10BleManager(private val context: Context) {
 
     private var bluetoothGatt: BluetoothGatt? = null
     private var connectedDeviceName: String = "Polar H10"
+    @Volatile
+    private var lastTargetAddress: String? = null
+    @Volatile
+    private var userInitiatedDisconnect: Boolean = false
+    @Volatile
+    private var keepRescanningWhenMissing: Boolean = true
+    private var scanWatchdogJob: Job? = null
+    private var reconnectWatchdogJob: Job? = null
     private val liveFilter = EcgFilter.LiveFilter(fs = 130f, hpCutoffHz = 0.5f, lpCutoffHz = 40f)
 
     // Serialized GATT operation queue to prevent Android GATT dropping parallel requests
@@ -97,7 +113,12 @@ class PolarH10BleManager(private val context: Context) {
     private var currentScanCallback: ScanCallback? = null
 
     @SuppressLint("MissingPermission")
-    fun startScan() {
+    fun startScan(autoRescan: Boolean = true) {
+        userInitiatedDisconnect = false
+        keepRescanningWhenMissing = autoRescan
+        reconnectWatchdogJob?.cancel()
+        scanWatchdogJob?.cancel()
+
         if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled) {
             _connectionState.value = BleConnectionState.Error("Bluetooth is disabled. Please turn on Bluetooth to connect Polar H10.")
             return
@@ -110,19 +131,30 @@ class PolarH10BleManager(private val context: Context) {
                 return
             }
 
+            currentScanCallback?.let { oldCb ->
+                try {
+                    scanner.stopScan(oldCb)
+                } catch (_: Exception) {
+                }
+            }
+
             _connectionState.value = BleConnectionState.Scanning
             val foundList = ArrayList<BluetoothDevice>()
 
             val scanCallback = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult?) {
                     result?.device?.let { device ->
-                        val name = device.name ?: ""
-                        if (name.contains("Polar", ignoreCase = true) || name.contains("H10", ignoreCase = true)) {
+                        val name = try { device.name ?: "" } catch (_: SecurityException) { "" }
+                        val matchesLast = lastTargetAddress != null && device.address.equals(lastTargetAddress, ignoreCase = true)
+                        if (matchesLast || name.contains("Polar", ignoreCase = true) || name.contains("H10", ignoreCase = true)) {
                             if (!foundList.any { it.address == device.address }) {
                                 foundList.add(device)
                                 _availableDevices.value = ArrayList(foundList)
-                                // Auto-connect to first Polar device found
-                                scanner.stopScan(this)
+                                scanWatchdogJob?.cancel()
+                                try {
+                                    scanner.stopScan(this)
+                                } catch (_: Exception) {
+                                }
                                 currentScanCallback = null
                                 connectDevice(device)
                             }
@@ -131,35 +163,75 @@ class PolarH10BleManager(private val context: Context) {
                 }
 
                 override fun onScanFailed(errorCode: Int) {
-                    _connectionState.value = BleConnectionState.Error("BLE scan failed with code $errorCode")
+                    Log.w(TAG, "Native BLE scan failed with code $errorCode")
+                    if (keepRescanningWhenMissing && !userInitiatedDisconnect) {
+                        scheduleRescanCycle(delayMs = 3000L)
+                    } else {
+                        _connectionState.value = BleConnectionState.Error("BLE scan failed with code $errorCode")
+                    }
                 }
             }
 
             currentScanCallback = scanCallback
             scanner.startScan(scanCallback)
 
-            // Auto-stop scanning after 15 seconds if nothing found
-            Handler(Looper.getMainLooper()).postDelayed({
+            // Cycle scan every 12s: if nothing found yet and autoRescan is active, pause briefly and rescan for H10 returning in range
+            scanWatchdogJob = scope.launch {
+                kotlinx.coroutines.delay(12000L)
                 try {
                     scanner.stopScan(scanCallback)
-                    if (_connectionState.value is BleConnectionState.Scanning) {
+                } catch (_: Exception) {
+                }
+                if (currentScanCallback === scanCallback) {
+                    currentScanCallback = null
+                }
+                if (_connectionState.value is BleConnectionState.Scanning && !userInitiatedDisconnect) {
+                    if (keepRescanningWhenMissing) {
+                        scheduleRescanCycle(delayMs = 2000L)
+                    } else {
                         _connectionState.value = BleConnectionState.Error("No Polar H10 device found. Ensure sensor is on your chest and moisten electrodes.")
                     }
-                } catch (_: Exception) {}
-            }, 15000L)
-
+                }
+            }
+        } catch (se: SecurityException) {
+            _connectionState.value = BleConnectionState.Error("Bluetooth permissions required to scan for Polar H10.")
         } catch (e: Exception) {
             _connectionState.value = BleConnectionState.Error("BLE scan exception: ${e.localizedMessage}")
         }
     }
 
+    private fun scheduleRescanCycle(delayMs: Long = 2000L) {
+        if (userInitiatedDisconnect || !keepRescanningWhenMissing) return
+        if (reconnectWatchdogJob?.isActive == true) return
+        reconnectWatchdogJob = scope.launch {
+            kotlinx.coroutines.delay(delayMs)
+            if (!userInitiatedDisconnect && bluetoothGatt == null) {
+                startScan(autoRescan = true)
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun connectDevice(device: BluetoothDevice) {
-        val name = device.name ?: "Polar H10"
-        connectedDeviceName = name
-        _connectionState.value = BleConnectionState.Connecting(name)
-        clearGattQueue()
-        bluetoothGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        userInitiatedDisconnect = false
+        reconnectWatchdogJob?.cancel()
+        scanWatchdogJob?.cancel()
+        try {
+            val name = try { device.name ?: "Polar H10" } catch (_: SecurityException) { "Polar H10" }
+            connectedDeviceName = name
+            lastTargetAddress = device.address
+            _connectionState.value = BleConnectionState.Connecting(name)
+            clearGattQueue()
+            try {
+                bluetoothGatt?.close()
+            } catch (_: Exception) {
+            }
+            bluetoothGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        } catch (se: SecurityException) {
+            _connectionState.value = BleConnectionState.Error("Bluetooth Connect permission required.")
+        } catch (e: Exception) {
+            _connectionState.value = BleConnectionState.Error("BLE connection error: ${e.localizedMessage}")
+        }
     }
 
     @Synchronized
@@ -204,6 +276,7 @@ class PolarH10BleManager(private val context: Context) {
         override fun onConnectionStateChange(gatt: BluetoothGatt?, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED && gatt != null) {
                 Log.d(TAG, "Connected to Polar GATT server. Requesting MTU = 512...")
+                reconnectWatchdogJob?.cancel()
                 _connectionState.value = BleConnectionState.Connected(connectedDeviceName, isStreaming = false)
                 // PMD ECG packets are large (~229 bytes). MTU negotiation is required.
                 val mtuRequested = gatt.requestMtu(512)
@@ -212,12 +285,23 @@ class PolarH10BleManager(private val context: Context) {
                     gatt.discoverServices()
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                Log.d(TAG, "Disconnected from Polar GATT server.")
+                Log.d(TAG, "Disconnected from Polar GATT server (status=$status, userInitiated=$userInitiatedDisconnect).")
                 clearGattQueue()
+                try {
+                    gatt?.close()
+                } catch (_: Exception) {
+                }
                 bluetoothGatt = null
-                _connectionState.value = BleConnectionState.Disconnected
                 _currentHeartRate.value = 0
                 _batteryLevel.value = 0
+                _skinContactStatus.value = null
+                liveFilter.reset()
+                if (!userInitiatedDisconnect) {
+                    _connectionState.value = BleConnectionState.Connecting("$connectedDeviceName (Rescanning)")
+                    scheduleRescanCycle(delayMs = 1500L)
+                } else {
+                    _connectionState.value = BleConnectionState.Disconnected
+                }
             }
         }
 
@@ -426,8 +510,14 @@ class PolarH10BleManager(private val context: Context) {
 
     private fun parseHeartRateData(data: ByteArray) {
         if (data.isEmpty()) return
-        val flags = data[0].toInt()
+        val flags = data[0].toInt() and 0xFF
         val is16Bit = (flags and 0x01) != 0
+        val contactBits = (flags shr 1) and 0x03
+        _skinContactStatus.value = when (contactBits) {
+            0x02 -> false // Supported, contact NOT detected
+            0x03 -> true  // Supported, contact detected
+            else -> null  // Sensor contact status not supported
+        }
         val hr = if (is16Bit && data.size > 2) {
             (data[1].toInt() and 0xFF) or ((data[2].toInt() and 0xFF) shl 8)
         } else if (data.size > 1) {
@@ -476,16 +566,19 @@ class PolarH10BleManager(private val context: Context) {
             _connectionState.value = curState.copy(isStreaming = true)
         }
 
-        // Emit batch to live subscribers
-        scope.launch {
-            for (sample in batch) {
-                _liveSampleFlow.emit(sample)
-            }
+        // Emit batch synchronously in chronological order to live subscribers
+        for (sample in batch) {
+            _liveSampleFlow.tryEmit(sample)
         }
     }
 
     @SuppressLint("MissingPermission")
     fun disconnect() {
+        userInitiatedDisconnect = true
+        keepRescanningWhenMissing = false
+        reconnectWatchdogJob?.cancel()
+        scanWatchdogJob?.cancel()
+        stopScan()
         clearGattQueue()
         try {
             val gatt = bluetoothGatt
@@ -505,11 +598,14 @@ class PolarH10BleManager(private val context: Context) {
         _connectionState.value = BleConnectionState.Disconnected
         _currentHeartRate.value = 0
         _batteryLevel.value = 0
+        _skinContactStatus.value = null
         liveFilter.reset()
     }
 
     @SuppressLint("MissingPermission")
     fun stopScan() {
+        scanWatchdogJob?.cancel()
+        reconnectWatchdogJob?.cancel()
         try {
             val scanner = bluetoothAdapter?.bluetoothLeScanner
             val cb = currentScanCallback
@@ -518,13 +614,14 @@ class PolarH10BleManager(private val context: Context) {
             }
         } catch (_: Exception) {}
         currentScanCallback = null
-        if (_connectionState.value is BleConnectionState.Scanning) {
+        if (_connectionState.value is BleConnectionState.Scanning ||
+            (_connectionState.value is BleConnectionState.Connecting && bluetoothGatt == null)
+        ) {
             _connectionState.value = BleConnectionState.Disconnected
         }
     }
 
     fun cleanup() {
-        stopScan()
         disconnect()
     }
 }

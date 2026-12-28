@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.graphics.Paint
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -101,11 +102,15 @@ fun DetailStripView(
     onSeekTimestamp: (Long) -> Unit,
     onStepTime: (Float) -> Unit,
     onSelectHrZoom: (Int) -> Unit,
+    onSetSixRowMode: (Boolean) -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     val scrollState = rememberScrollState()
-    var isSixRowMode by remember { mutableStateOf(false) }
+    val isSixRowMode = viewState.isSixRowMode
 
     Column(
         modifier = modifier
@@ -197,7 +202,11 @@ fun DetailStripView(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (windowCenterStr.isNotEmpty()) "Window: $windowCenterStr (±${(viewState.windowDurationSeconds / 2).toInt()}s)" else "",
+                        text = if (windowCenterStr.isNotEmpty()) {
+                            "Window: $windowCenterStr (±${(viewState.windowDurationSeconds / 2).toInt()}s)"
+                        } else {
+                            "Window: N/A"
+                        },
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MedicalTeal
@@ -211,26 +220,26 @@ fun DetailStripView(
                 ) {
                     FilterChip(
                         selected = !isSixRowMode,
-                        onClick = { isSixRowMode = false },
+                        onClick = { onSetSixRowMode(false) },
                         label = { Text("Single Window", fontSize = 11.sp, fontWeight = if (!isSixRowMode) FontWeight.Bold else FontWeight.Normal) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MedicalTeal,
                             selectedLabelColor = Color.White
                         ),
                         modifier = Modifier
-                            .height(26.dp)
+                            .height(32.dp)
                             .testTag("chip_view_single")
                     )
                     FilterChip(
                         selected = isSixRowMode,
-                        onClick = { isSixRowMode = true },
+                        onClick = { onSetSixRowMode(true) },
                         label = { Text("6-Row Panel (10s x 6 = 60s)", fontSize = 11.sp, fontWeight = if (isSixRowMode) FontWeight.Bold else FontWeight.Normal) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MedicalTeal,
                             selectedLabelColor = Color.White
                         ),
                         modifier = Modifier
-                            .height(26.dp)
+                            .height(32.dp)
                             .testTag("chip_view_6row")
                     )
                 }
@@ -299,10 +308,12 @@ fun DetailStripView(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Timeline Scrubber Slider (48h scrollable range)
+                // Timeline Scrubber Slider normalized 0f..1f to preserve millisecond accuracy
                 if (viewState.sessionEndTimeMs > viewState.sessionStartTimeMs) {
-                    val progress = (viewState.centerTimeMs - viewState.sessionStartTimeMs).toFloat() /
-                            (viewState.sessionEndTimeMs - viewState.sessionStartTimeMs).toFloat()
+                    val totalSpanMs = (viewState.sessionEndTimeMs - viewState.sessionStartTimeMs).coerceAtLeast(1L)
+                    val progress = ((viewState.centerTimeMs - viewState.sessionStartTimeMs).toDouble() / totalSpanMs.toDouble())
+                        .toFloat()
+                        .coerceIn(0f, 1f)
 
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -315,7 +326,7 @@ fun DetailStripView(
                                 color = ClinicalTextSecondary
                             )
                             Text(
-                                text = "Scrub Timeline (${String.format("%.1f%%", progress.coerceIn(0f, 1f) * 100f)})",
+                                text = "Scrub Timeline (${String.format("%.1f%%", progress * 100f)})",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MedicalNavy
@@ -327,9 +338,12 @@ fun DetailStripView(
                             )
                         }
                         Slider(
-                            value = viewState.centerTimeMs.toFloat(),
-                            onValueChange = { onSeekTimestamp(it.toLong()) },
-                            valueRange = viewState.sessionStartTimeMs.toFloat()..viewState.sessionEndTimeMs.toFloat(),
+                            value = progress,
+                            onValueChange = { norm ->
+                                val targetMs = viewState.sessionStartTimeMs + (norm.coerceIn(0f, 1f).toDouble() * totalSpanMs).toLong()
+                                onSeekTimestamp(targetMs)
+                            },
+                            valueRange = 0f..1f,
                             colors = SliderDefaults.colors(
                                 thumbColor = MedicalTeal,
                                 activeTrackColor = MedicalTeal,
@@ -337,7 +351,7 @@ fun DetailStripView(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(28.dp)
+                                .height(36.dp)
                                 .testTag("slider_timeline")
                         )
                     }
@@ -665,62 +679,75 @@ private fun EcgStripCanvas(
                 color = MedicalTeal,
                 style = Stroke(width = 2.2f)
             )
-        }
 
-        // Draw Accurate Detected Beat Marker Dots (V, S, N)
-        val spanMs = (windowEndMs - windowStartMs).coerceAtLeast(1000L)
-        annotations.forEach { ann ->
-            val frac = (ann.timestampMs - windowStartMs).toFloat() / spanMs.toFloat()
-            if (frac in 0.02f..0.98f) {
-                val dotX = leftMargin + frac * plotW
-                val dotY = 10f + 16f // Place consistently near the top margin to avoid overlapping with waveform
+            // Draw Accurate Detected Beat Marker Dots (V, S, N)
+            val spanMs = (windowEndMs - windowStartMs).coerceAtLeast(1000L)
+            annotations.forEach { ann ->
+                val frac = (ann.timestampMs - windowStartMs).toFloat() / spanMs.toFloat()
+                if (frac in 0.02f..0.98f) {
+                    val dotX = leftMargin + frac * plotW
+                    val dotY = 10f + 16f
 
-                val dotColor = when (ann.beatType) {
-                    BeatType.VEB -> MedicalRed
-                    BeatType.SVEB -> Color(0xFFFFA000)
-                    BeatType.NORMAL -> MedicalGreen
-                    else -> MedicalTeal
-                }
-
-                drawCircle(
-                    color = dotColor,
-                    radius = 5.5f,
-                    center = Offset(dotX, dotY)
-                )
-
-                // Label text above marker (V, S, N)
-                val dotTagPaint = Paint().apply {
-                    color = when (ann.beatType) {
-                        BeatType.VEB -> android.graphics.Color.RED
-                        BeatType.SVEB -> android.graphics.Color.rgb(240, 140, 0)
-                        else -> android.graphics.Color.rgb(0, 140, 60)
+                    val dotColor = when (ann.beatType) {
+                        BeatType.VEB -> MedicalRed
+                        BeatType.SVEB -> Color(0xFFFFA000)
+                        BeatType.NORMAL -> MedicalGreen
+                        else -> MedicalTeal
                     }
-                    textSize = 20f
-                    isFakeBoldText = true
-                    isAntiAlias = true
-                }
-                drawContext.canvas.nativeCanvas.drawText(
-                    ann.beatType.code,
-                    dotX - 6f,
-                    dotY - 12f,
-                    dotTagPaint
-                )
-            }
-        }
 
-        // Calibrated X-axis Timestamps across visible window
-        val numTicks = 5
-        val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-        for (i in 0 until numTicks) {
-            val frac = i.toFloat() / (numTicks - 1).toFloat()
-            val tickTimeMs = windowStartMs + (frac * spanMs).toLong()
-            val lbl = timeFmt.format(Date(tickTimeMs))
-            val x = leftMargin + frac * plotW - 28f
+                    drawCircle(
+                        color = dotColor,
+                        radius = 5.5f,
+                        center = Offset(dotX, dotY)
+                    )
+
+                    val dotTagPaint = Paint().apply {
+                        color = when (ann.beatType) {
+                            BeatType.VEB -> android.graphics.Color.RED
+                            BeatType.SVEB -> android.graphics.Color.rgb(240, 140, 0)
+                            else -> android.graphics.Color.rgb(0, 140, 60)
+                        }
+                        textSize = 20f
+                        isFakeBoldText = true
+                        isAntiAlias = true
+                    }
+                    drawContext.canvas.nativeCanvas.drawText(
+                        ann.beatType.code,
+                        dotX - 6f,
+                        dotY - 12f,
+                        dotTagPaint
+                    )
+                }
+            }
+
+            // Calibrated X-axis Timestamps across visible window only when real timestamps exist
+            if (windowStartMs > 0L && windowEndMs > windowStartMs) {
+                val numTicks = 5
+                val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                for (i in 0 until numTicks) {
+                    val frac = i.toFloat() / (numTicks - 1).toFloat()
+                    val tickTimeMs = windowStartMs + (frac * spanMs).toLong()
+                    val lbl = timeFmt.format(Date(tickTimeMs))
+                    val x = leftMargin + frac * plotW - 28f
+                    drawContext.canvas.nativeCanvas.drawText(
+                        lbl,
+                        x.coerceAtLeast(leftMargin),
+                        h - 4f,
+                        paint
+                    )
+                }
+            }
+        } else {
+            val emptyPaint = Paint().apply {
+                color = android.graphics.Color.rgb(96, 112, 128)
+                textSize = 24f
+                isAntiAlias = true
+            }
             drawContext.canvas.nativeCanvas.drawText(
-                lbl,
-                x.coerceAtLeast(leftMargin),
-                h - 4f,
-                paint
+                "N/A — No real ECG strip recorded from Polar H10",
+                leftMargin + 12f,
+                10f + plotH * 0.5f,
+                emptyPaint
             )
         }
     }
@@ -757,6 +784,21 @@ private fun EcgSixRowStripCanvas(
 
         val nSamples = signal.size
 
+        if (nSamples <= 0) {
+            val emptyPaint = Paint().apply {
+                color = android.graphics.Color.rgb(96, 112, 128)
+                textSize = 24f
+                isAntiAlias = true
+            }
+            drawContext.canvas.nativeCanvas.drawText(
+                "N/A — No real ECG strip recorded from Polar H10",
+                leftMargin + 12f,
+                h * 0.5f,
+                emptyPaint
+            )
+            return@Canvas
+        }
+
         for (r in 0 until numRows) {
             val rowTop = r * rowHeight
             val rowMidY = rowTop + rowHeight / 2f
@@ -790,34 +832,32 @@ private fun EcgSixRowStripCanvas(
             drawContext.canvas.nativeCanvas.drawText(labelStr, 4f, rowMidY - 6f, textPaint)
 
             // Draw ECG trace slice for row
-            if (nSamples > 0) {
-                val ecgPath = Path()
-                var started = false
+            val ecgPath = Path()
+            var started = false
 
-                val rowSampleStart = ((r * 10f / 60f) * nSamples).toInt().coerceIn(0, nSamples)
-                val rowSampleEnd = (((r + 1) * 10f / 60f) * nSamples).toInt().coerceIn(0, nSamples)
+            val rowSampleStart = ((r * 10f / 60f) * nSamples).toInt().coerceIn(0, nSamples)
+            val rowSampleEnd = (((r + 1) * 10f / 60f) * nSamples).toInt().coerceIn(0, nSamples)
 
-                for (i in rowSampleStart until rowSampleEnd) {
-                    val frac = (i - rowSampleStart).toFloat() / (rowSampleEnd - rowSampleStart).coerceAtLeast(1).toFloat()
-                    val x = leftMargin + frac * plotW
-                    val mv = (signal[i] * (gainMmPerMv / 10.0f)) + verticalOffsetMv
-                    val normY = (mv - (-1.0f)) / 3.0f
-                    val y = rowTop + rowHeight - (normY * rowHeight).coerceIn(2f, rowHeight - 2f)
+            for (i in rowSampleStart until rowSampleEnd) {
+                val frac = (i - rowSampleStart).toFloat() / (rowSampleEnd - rowSampleStart).coerceAtLeast(1).toFloat()
+                val x = leftMargin + frac * plotW
+                val mv = (signal[i] * (gainMmPerMv / 10.0f)) + verticalOffsetMv
+                val normY = (mv - (-1.0f)) / 3.0f
+                val y = rowTop + rowHeight - (normY * rowHeight).coerceIn(2f, rowHeight - 2f)
 
-                    if (!started) {
-                        ecgPath.moveTo(x, y)
-                        started = true
-                    } else {
-                        ecgPath.lineTo(x, y)
-                    }
+                if (!started) {
+                    ecgPath.moveTo(x, y)
+                    started = true
+                } else {
+                    ecgPath.lineTo(x, y)
                 }
-
-                drawPath(
-                    path = ecgPath,
-                    color = if (r == 2) MedicalRed else MedicalTeal,
-                    style = Stroke(width = 1.8f)
-                )
             }
+
+            drawPath(
+                path = ecgPath,
+                color = if (r == 2) MedicalRed else MedicalTeal,
+                style = Stroke(width = 1.8f)
+            )
 
             // Draw beat annotation markers (V, S, N) for row
             val rowAnns = annotations.filter { it.timestampMs in rStartMs..rEndMs }

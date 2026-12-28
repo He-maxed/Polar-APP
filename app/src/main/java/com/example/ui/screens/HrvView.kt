@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -57,15 +58,20 @@ fun HrvView(
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     val scrollState = rememberScrollState()
 
-    val rmssd = hrvResult?.rmssdMs?.toInt()?.takeIf { it > 0 }?.toString() ?: "--"
-    val sdnn = hrvResult?.sdnnMs?.toInt()?.takeIf { it > 0 }?.toString() ?: "--"
-    val meanRr = hrvResult?.meanRrMs?.toInt()?.takeIf { it > 0 }?.toString() ?: "--"
-    val avgHr = hrvResult?.averageHrBpm?.toInt()?.takeIf { it > 0 }?.toString() ?: "--"
-    val pnn50 = hrvResult?.pnn50Percent?.toInt()?.takeIf { it >= 0 && hrvResult.rmssdMs > 0 }?.toString() ?: "--"
-    val lnRmssd = if ((hrvResult?.lnRmssd ?: 0f) > 0f) String.format(Locale.US, "%.2f", hrvResult!!.lnRmssd) else "--"
-    val avgRespRate = if ((hrvResult?.averageRespiratoryRateBpm ?: 0f) > 0f) String.format(Locale.US, "%.2f", hrvResult!!.averageRespiratoryRateBpm) else "--"
+    val rmssd = hrvResult?.rmssdMs?.toInt()?.takeIf { it > 0 }?.let { "$it ms" } ?: "-"
+    val sdnn = hrvResult?.sdnnMs?.toInt()?.takeIf { it > 0 }?.let { "$it ms" } ?: "-"
+    val meanRr = hrvResult?.meanRrMs?.toInt()?.takeIf { it > 0 }?.let { "$it ms" } ?: "-"
+    val avgHr = hrvResult?.averageHrBpm?.toInt()?.takeIf { it > 0 }?.let { "$it bpm" } ?: "-"
+    val pnn50 = hrvResult?.pnn50Percent?.toInt()?.takeIf { it >= 0 && hrvResult.rmssdMs > 0 }?.let { "$it %" } ?: "-"
+    val lnRmssd = if ((hrvResult?.lnRmssd ?: 0f) > 0f) String.format(Locale.US, "%.2f ms", hrvResult!!.lnRmssd) else "-"
+    val avgRespRate = if ((hrvResult?.averageRespiratoryRateBpm ?: 0f) > 0f) {
+        String.format(Locale.US, "%.2f brpm", hrvResult!!.averageRespiratoryRateBpm)
+    } else "N/A"
 
     Column(
         modifier = modifier
@@ -126,12 +132,12 @@ fun HrvView(
                 }
 
                 // 6 Rows of HRV Parameters
-                HrvPillRow(text = "RMSSD: $rmssd ms")
-                HrvPillRow(text = "SDNN: $sdnn ms")
-                HrvPillRow(text = "Mean RR interval: $meanRr ms")
-                HrvPillRow(text = "Average heart rate: $avgHr bpm")
-                HrvPillRow(text = "PNN50: $pnn50 %")
-                HrvPillRow(text = "ln(RMSSD): $lnRmssd ms")
+                HrvPillRow(text = "RMSSD: $rmssd")
+                HrvPillRow(text = "SDNN: $sdnn")
+                HrvPillRow(text = "Mean RR interval: $meanRr")
+                HrvPillRow(text = "Average heart rate: $avgHr")
+                HrvPillRow(text = "PNN50: $pnn50")
+                HrvPillRow(text = "ln(RMSSD): $lnRmssd")
             }
         }
 
@@ -250,7 +256,6 @@ private fun RespirationPlotCanvas(respirationTimeSeries: List<Pair<Long, Float>>
         drawContext.canvas.nativeCanvas.restore()
 
         val path = Path()
-        
         if (respirationTimeSeries.size > 1) {
             val sortedSeries = respirationTimeSeries.sortedBy { it.first }
             val tStart = sortedSeries.first().first
@@ -271,18 +276,25 @@ private fun RespirationPlotCanvas(respirationTimeSeries: List<Pair<Long, Float>>
                     path.lineTo(x, y)
                 }
             }
-        } else {
-            // Draw baseline if no data
-            val y = (10f + plotH) - ((14.5f - minY) / rangeY) * plotH
-            path.moveTo(leftMargin, y)
-            path.lineTo(leftMargin + plotW, y)
-        }
 
-        drawPath(
-            path = path,
-            color = Color(0xFF3B873E),
-            style = Stroke(width = 2.0f)
-        )
+            drawPath(
+                path = path,
+                color = Color(0xFF3B873E),
+                style = Stroke(width = 2.0f)
+            )
+        } else {
+            val emptyPaint = android.graphics.Paint().apply {
+                color = android.graphics.Color.rgb(96, 112, 128)
+                textSize = 24f
+                isAntiAlias = true
+            }
+            drawContext.canvas.nativeCanvas.drawText(
+                "N/A — Awaiting >=15 real Polar H10 beats",
+                leftMargin + 14f,
+                10f + plotH / 2f,
+                emptyPaint
+            )
+        }
 
         // X-axis timestamps
         val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())

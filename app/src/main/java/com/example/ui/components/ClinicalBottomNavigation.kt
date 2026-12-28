@@ -8,13 +8,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.DirectionsRun
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ShowChart
@@ -29,9 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.AppTab
-import com.example.ui.theme.ClinicalBorder
 import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
 import com.example.ui.theme.ClinicalTextSecondary
 import com.example.ui.theme.MedicalTeal
 
@@ -46,7 +44,7 @@ fun ClinicalBottomNavigation(
             .fillMaxWidth()
             .background(ClinicalSurface)
             .navigationBarsPadding()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceAround,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -60,7 +58,11 @@ fun ClinicalBottomNavigation(
         NavTabItem(
             icon = Icons.Default.Assessment,
             label = "Analysis",
-            isSelected = selectedTab == AppTab.PERIODIC || selectedTab == AppTab.HRV || selectedTab == AppTab.ACTIVITY || selectedTab == AppTab.WAVES,
+            isSelected = selectedTab == AppTab.PERIODIC ||
+                selectedTab == AppTab.HRV ||
+                selectedTab == AppTab.ACTIVITY ||
+                selectedTab == AppTab.WAVES ||
+                selectedTab == AppTab.ARRHYTHMIA_SNAPSHOTS,
             onClick = { onTabSelected(AppTab.PERIODIC) },
             testTag = "tab_analyze"
         )
@@ -70,6 +72,13 @@ fun ClinicalBottomNavigation(
             isSelected = selectedTab == AppTab.ECG_STRIP,
             onClick = { onTabSelected(AppTab.ECG_STRIP) },
             testTag = "tab_ecg"
+        )
+        NavTabItem(
+            icon = Icons.Default.Description,
+            label = "Holter",
+            isSelected = selectedTab == AppTab.HOLTER_REPORT,
+            onClick = { onTabSelected(AppTab.HOLTER_REPORT) },
+            testTag = "tab_holter_report"
         )
         NavTabItem(
             icon = Icons.Default.History,
@@ -91,16 +100,18 @@ private fun NavTabItem(
 ) {
     Column(
         modifier = Modifier
+            .heightIn(min = 48.dp)
             .clickable { onClick() }
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
             .testTag(testTag),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = if (isSelected) MedicalTeal else ClinicalTextSecondary,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(21.dp)
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(

@@ -139,7 +139,7 @@ fun RealtimeEcgCanvas(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (heartRateBpm > 0) "$heartRateBpm BPM" else "-- BPM",
+                            text = if (heartRateBpm > 0) "$heartRateBpm BPM" else "- BPM",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             color = ClinicalTextPrimary
@@ -238,15 +238,26 @@ fun RealtimeEcgCanvas(
                 // Draw clinical millimeter background grid
                 drawClinicalGrid(w, h)
 
-                if (displayMode == EcgDisplayMode.MULTI_ROW_60S) {
-                    // 6 Rows, 10 seconds each = 60 Seconds Buffer
+                if (buffer.isEmpty()) {
+                    val emptyPaint = Paint().apply {
+                        color = android.graphics.Color.GRAY
+                        textSize = 28f
+                        isAntiAlias = true
+                        textAlign = Paint.Align.CENTER
+                    }
+                    drawContext.canvas.nativeCanvas.drawText(
+                        "N/A — Awaiting real ECG stream from Polar H10",
+                        w / 2f,
+                        h / 2f + 8f,
+                        emptyPaint
+                    )
+                } else if (displayMode == EcgDisplayMode.MULTI_ROW_60S) {
+                    // 6 Rows, 10 seconds each = 60 Seconds Buffer (plots only actual H10 samples received)
                     val numRows = 6
                     val rowHeight = h / numRows.toFloat()
                     val samplesPerRow = (10f * sampleRateHz).toInt() // 1300 samples
                     val totalRequired = numRows * samplesPerRow // 7800 samples
-
                     val bufferLen = buffer.size
-                    val offsetStart = (bufferLen - totalRequired).coerceAtLeast(0)
 
                     val textPaint = Paint().apply {
                         color = android.graphics.Color.DKGRAY
@@ -295,8 +306,7 @@ fun RealtimeEcgCanvas(
                         }
                         drawPath(path = calPath, color = Color(0xFF37474F), style = Stroke(width = 1.5f))
 
-                        // Draw ECG signal for this row
-                        val rowSampleStart = offsetStart + r * samplesPerRow
+                        // Map panel positions directly to real samples aligned to LIVE (bottom row)
                         val startPlotX = calX + calW + 6f
                         val plotWidth = w - startPlotX - 6f
                         val stepX = plotWidth / samplesPerRow.toFloat()
@@ -306,9 +316,10 @@ fun RealtimeEcgCanvas(
                         var rowStarted = false
 
                         for (s in 0 until samplesPerRow) {
-                            val idx = rowSampleStart + s
-                            if (idx in buffer.indices) {
-                                val mv = buffer[idx]
+                            val globalPanelIdx = r * samplesPerRow + s
+                            val bufIdx = bufferLen - totalRequired + globalPanelIdx
+                            if (bufIdx in buffer.indices) {
+                                val mv = buffer[bufIdx]
                                 val px = startPlotX + s * stepX
                                 val py = (rowMidY - (mv * scaleY)).coerceIn(rowTop + 2f, rowTop + rowHeight - 2f)
 
@@ -352,31 +363,31 @@ fun RealtimeEcgCanvas(
                     }
                     drawPath(path = calPath, color = Color(0xFF263238), style = Stroke(width = 2.0f))
 
-                    if (buffer.isNotEmpty()) {
-                        waveformPath.reset()
-                        val totalBufferSamples = buffer.size
-                        val visibleSamples = (selectedTimeScale.windowSeconds * sampleRateHz).roundToInt().coerceIn(65, totalBufferSamples)
-                        val startIndex = (totalBufferSamples - visibleSamples).coerceAtLeast(0)
-                        val effectiveCount = totalBufferSamples - startIndex
-                        val pixelStep = (w - (calStartX + calWidth + 10f)) / effectiveCount.toFloat()
-                        val startX = calStartX + calWidth + 10f
-                        val baseScaleY = (h / 3.2f) * selectedVoltageScale.gainFactor
+                    waveformPath.reset()
+                    val totalBufferSamples = buffer.size
+                    val windowCapacity = (selectedTimeScale.windowSeconds * sampleRateHz).roundToInt().coerceAtLeast(1)
+                    val visibleCount = totalBufferSamples.coerceAtMost(windowCapacity)
+                    val startIndex = (totalBufferSamples - visibleCount).coerceAtLeast(0)
+                    val startX = calStartX + calWidth + 10f
+                    val pixelStep = (w - startX) / windowCapacity.toFloat()
+                    val xOffsetSlots = windowCapacity - visibleCount
+                    val baseScaleY = (h / 3.2f) * selectedVoltageScale.gainFactor
 
-                        var started = false
-                        for (i in 0 until effectiveCount) {
-                            val sampleIdx = startIndex + i
-                            val rawMv = buffer[sampleIdx]
-                            val x = startX + (i * pixelStep)
-                            val y = midY - (rawMv * baseScaleY)
+                    var started = false
+                    for (i in 0 until visibleCount) {
+                        val rawMv = buffer[startIndex + i]
+                        val x = startX + ((xOffsetSlots + i) * pixelStep)
+                        val y = midY - (rawMv * baseScaleY)
 
-                            if (!started) {
-                                waveformPath.moveTo(x, y.coerceIn(4f, h - 4f))
-                                started = true
-                            } else {
-                                waveformPath.lineTo(x, y.coerceIn(4f, h - 4f))
-                            }
+                        if (!started) {
+                            waveformPath.moveTo(x, y.coerceIn(4f, h - 4f))
+                            started = true
+                        } else {
+                            waveformPath.lineTo(x, y.coerceIn(4f, h - 4f))
                         }
+                    }
 
+                    if (started) {
                         drawPath(path = waveformPath, color = Color(0xFF0D1B2A), style = Stroke(width = 2.2f))
                     }
 

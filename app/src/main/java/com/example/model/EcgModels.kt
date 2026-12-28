@@ -8,13 +8,43 @@ enum class BeatType(val label: String, val code: String) {
     ARTIFACT("Motion / Lead Artifact", "ART")
 }
 
+enum class SignalQualityState(val label: String) {
+    GOOD_CONTACT("Skin Contact OK"),
+    MOTION_ARTIFACT("Motion / EMG Artifact"),
+    POOR_SKIN_CONTACT("Strap Contact Lost"),
+    UNKNOWN("Waiting for H10")
+}
+
+data class SignalQualityEvent(
+    val state: SignalQualityState,
+    val startTimestampMs: Long,
+    val endTimestampMs: Long,
+    val durationSeconds: Float,
+    val details: String
+)
+
+data class SignalQualityStatus(
+    val state: SignalQualityState = SignalQualityState.UNKNOWN,
+    val cleanSignalPercent: Float = 0f,
+    val leadOffEpisodes: Int = 0,
+    val artifactEpisodes: Int = 0,
+    val bleContactDetected: Boolean? = null,
+    val noiseLevelPercent: Int = 0
+)
+
+data class StSegmentPoint(
+    val timestampMs: Long,
+    val stLevelUv: Float,
+    val st80LevelUv: Float
+)
+
 data class BeatAnnotation(
     val sampleIndex: Int,
     val timestampMs: Long,
     val beatType: BeatType,
     val rrIntervalMs: Float,
     val qrsWidthMs: Float,
-    val stElevationMv: Float, // in millivolts (1 mm = 0.1 mV)
+    val stElevationMv: Float, // ST J+60 / J+80 level in millivolts (1 mm = 0.1 mV)
     val rAmplitudeMv: Float,
     val isCouplet: Boolean = false,
     val isTriplet: Boolean = false,
@@ -22,19 +52,28 @@ data class BeatAnnotation(
     val isTrigeminy: Boolean = false
 )
 
-enum class RhythmEventType(val title: String, val colorHex: Long) {
-    VEB_COUPLET("VEB - Couplet", 0xFFFF3B30),
-    VEB_TRIPLET("VEB - Triplet", 0xFFFF2D55),
-    VEB_RUN("Ventricular Run (VT Suspect)", 0xFFFF7A45),
-    SVEB_RUN("SVEB / Atrial Run", 0xFFB48CFF),
-    BIGEMINY("Ventricular Bigeminy", 0xFFFF9500),
-    TRIGEMINY("Ventricular Trigeminy", 0xFFFFCC00),
-    AFIB_SUSPECT("Atrial Fibrillation (Irregular)", 0xFFFF2D7A),
-    PAUSE("Sinus Pause / Arrest", 0xFF8E8E93),
-    ST_DEPRESSION("ST Depression", 0xFF007AFF),
-    ST_ELEVATION("ST Elevation", 0xFF5856D6),
-    BRADYCARDIA("Severe Bradycardia", 0xFF34C759),
-    TACHYCARDIA("Supraventricular Tachycardia", 0xFFFF9F0A)
+enum class RhythmEventType(
+    val title: String,
+    val colorHex: Long,
+    val isArrhythmia: Boolean = true
+) {
+    PVC_ISOLATED("PVC (Ventricular Ectopic)", 0xFFFF3B30, true),
+    PAC_ISOLATED("PAC (Atrial Ectopic)", 0xFFFFA000, true),
+    VEB_COUPLET("PVC Couplet", 0xFFFF3B30, true),
+    VEB_TRIPLET("PVC Triplet", 0xFFFF2D55, true),
+    NSVT("NSVT (Non-Sustained VT)", 0xFFFF5722, true),
+    VEB_RUN("VT (Sustained VT >=30s)", 0xFFD50000, true),
+    AIVR("Idioventricular Rhythm (AIVR)", 0xFFFF7A45, true),
+    SVEB_RUN("Atrial / PAC Run", 0xFFB48CFF, true),
+    BIGEMINY("Ventricular Bigeminy", 0xFFFF9500, true),
+    TRIGEMINY("Ventricular Trigeminy", 0xFFFFCC00, true),
+    AFIB_SUSPECT("Atrial Fibrillation (Irregular)", 0xFFFF2D7A, true),
+    PAUSE("Sinus Pause / Arrest", 0xFF8E8E93, true),
+    BRADYCARDIA("Severe Bradycardia", 0xFF34C759, true),
+    NS_SVT("Non-Sustained SVT (<30s)", 0xFFFF9F0A, true),
+    TACHYCARDIA("Sustained SVT (>=30s)", 0xFFE65100, true),
+    ST_DEPRESSION("ST Depression", 0xFF007AFF, false),
+    ST_ELEVATION("ST Elevation", 0xFF5856D6, false)
 }
 
 data class RhythmEvent(
@@ -47,6 +86,91 @@ data class RhythmEvent(
     val sampleStartIndex: Int,
     val sampleEndIndex: Int,
     val motionArtifactScore: Int = 0 // 0 - 100
+)
+
+/**
+ * Captured clinical arrhythmia event paired with its real ECG lead waveform snippet
+ * so PVC, PAC, SVT, NSVT, NS-SVT, and VT events can be inspected & exported to PDF.
+ */
+data class ArrhythmiaSnapshot(
+    val id: String,
+    val type: RhythmEventType,
+    val title: String,
+    val details: String,
+    val eventTimestampMs: Long,
+    val endTimestampMs: Long,
+    val durationSeconds: Float,
+    val windowStartMs: Long,
+    val sampleRateHz: Float,
+    val leadSamplesMv: FloatArray,
+    val beatMarkersInSnippet: List<BeatAnnotation>,
+    val heartRateBpm: Int,
+    val qrsWidthMs: Float,
+    val rrIntervalMs: Float,
+    val couplingRatioPercent: Int,
+    val compensatoryPauseMs: Float,
+    val leadLabel: String = "Lead II / Polar H10 Chest"
+)
+
+data class HourlyHolterStat(
+    val intervalLabel: String,
+    val startMs: Long,
+    val endMs: Long,
+    val totalBeats: Int,
+    val minHr: Int,
+    val meanHr: Int,
+    val maxHr: Int,
+    val pvcCount: Int,
+    val pacCount: Int,
+    val svtCount: Int,
+    val pauseCount: Int
+)
+
+data class HolterReportSummary(
+    val sessionTitle: String,
+    val startTimestampMs: Long,
+    val endTimestampMs: Long,
+    val durationSeconds: Long,
+    val sampleRateHz: Float,
+    val totalBeats: Int,
+    val minHrBpm: Int,
+    val minHrTimeMs: Long,
+    val meanHrBpm: Int,
+    val maxHrBpm: Int,
+    val maxHrTimeMs: Long,
+    val pvcTotal: Int,
+    val pvcBurdenPercent: Float,
+    val pvcCouplets: Int,
+    val pvcTriplets: Int,
+    val vtRuns: Int,
+    val nsvtEpisodes: Int = 0,
+    val bigeminyEpisodes: Int,
+    val trigeminyEpisodes: Int,
+    val pacTotal: Int,
+    val pacBurdenPercent: Float,
+    val atrialRuns: Int,
+    val svtEpisodes: Int,
+    val nsSvtEpisodes: Int = 0,
+    val svtFastestBpm: Int,
+    val svtLongestSec: Float,
+    val afibEpisodes: Int,
+    val pauseCount: Int,
+    val longestPauseMs: Float,
+    val bradycardiaEpisodes: Int,
+    val stElevationEpisodes: Int,
+    val stDepressionEpisodes: Int,
+    val extrapolationPer24h: Int,
+    val waveAnalysis: WaveAnalysisResult?,
+    val hrvResult: HrvResult?,
+    val hourlyStats: List<HourlyHolterStat>,
+    val hrHistory: List<Pair<Long, Int>>,
+    val stHistory: List<StSegmentPoint> = emptyList(),
+    val stEvents: List<RhythmEvent> = emptyList(),
+    val cleanSignalPercent: Float = 0f,
+    val leadOffEpisodes: Int = 0,
+    val artifactEpisodes: Int = 0,
+    val keySnapshots: List<ArrhythmiaSnapshot>,
+    val clinicalFindings: List<String>
 )
 
 data class FiducialPoint(
@@ -79,8 +203,8 @@ data class WaveAnalysisResult(
     val rAmplitudeMicrovolts: Float,
     val pWaveDurationMs: Float,
     val items: List<WaveAnalysisItem>,
-    val averageMorphology: FloatArray, // normalized representative P-Q-R-S-T complex (e.g. 100 samples)
-    val sampleBeats: List<FloatArray> // several superimposed raw beat windows
+    val averageMorphology: FloatArray, // normalized representative P-Q-R-S-T complex
+    val sampleBeats: List<FloatArray> // superimposed raw beat windows
 )
 
 data class HrvResult(
@@ -110,4 +234,25 @@ data class EcgSample(
     val timestampMs: Long,
     val microvolts: Float,
     val filteredMv: Float
+)
+
+data class AccSample(
+    val timestampMs: Long,
+    val xMg: Int,
+    val yMg: Int,
+    val zMg: Int
+) {
+    val magnitudeG: Float
+        get() {
+            val x = xMg / 1000f
+            val y = yMg / 1000f
+            val z = zMg / 1000f
+            return kotlin.math.sqrt(x * x + y * y + z * z)
+        }
+}
+
+data class HrLogSample(
+    val timestampMs: Long,
+    val heartRateBpm: Int,
+    val skinContact: Boolean? = null
 )

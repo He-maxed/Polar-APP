@@ -72,8 +72,8 @@ fun HeartRateTrendChart(
     modifier: Modifier = Modifier
 ) {
     val zoomOptions = listOf(15, 60, 240, 720, 1440, 2880) // 15m, 1h, 4h, 12h, 24h, 48h
-    val effectiveEnd = if (sessionEndTimeMs > sessionStartTimeMs) sessionEndTimeMs else (sessionStartTimeMs + 3600_000L)
-    val effectiveStart = sessionStartTimeMs.coerceAtMost(effectiveEnd - 1000L)
+    val hasRealTimeline = hrPoints.isNotEmpty() && sessionStartTimeMs > 0L
+    val effectiveEnd = if (hasRealTimeline && sessionEndTimeMs > sessionStartTimeMs) sessionEndTimeMs else (sessionStartTimeMs + 3600_000L)
 
     val zoomSpanMs = selectedZoomMinutes.toLong() * 60_000L
     
@@ -100,9 +100,9 @@ fun HeartRateTrendChart(
         }
     }
 
-    val minHrStr = if (visiblePoints.isNotEmpty()) visiblePoints.minOf { it.second }.toString() else "--"
-    val maxHrStr = if (visiblePoints.isNotEmpty()) visiblePoints.maxOf { it.second }.toString() else "--"
-    val avgHrStr = if (visiblePoints.isNotEmpty()) (visiblePoints.map { it.second }.average()).toInt().toString() else "--"
+    val minHrStr = if (visiblePoints.isNotEmpty()) visiblePoints.minOf { it.second }.toString() else "-"
+    val maxHrStr = if (visiblePoints.isNotEmpty()) visiblePoints.maxOf { it.second }.toString() else "-"
+    val avgHrStr = if (visiblePoints.isNotEmpty()) (visiblePoints.map { it.second }.average()).toInt().toString() else "-"
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -138,7 +138,11 @@ fun HeartRateTrendChart(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Min: $minHrStr  Avg: $avgHrStr  Max: $maxHrStr bpm",
+                        text = if (visiblePoints.isNotEmpty()) {
+                            "Min: $minHrStr  Avg: $avgHrStr  Max: $maxHrStr bpm"
+                        } else {
+                            "Min: -  Avg: -  Max: -"
+                        },
                         fontSize = 11.sp,
                         color = ClinicalTextSecondary
                     )
@@ -191,7 +195,8 @@ fun HeartRateTrendChart(
                 Canvas(
                     modifier = Modifier
                         .matchParentSize()
-                        .pointerInput(chartStartMs, chartEndMs) {
+                        .pointerInput(hasRealTimeline, chartStartMs, chartEndMs) {
+                            if (!hasRealTimeline) return@pointerInput
                             detectTapGestures { offset ->
                                 val leftMargin = 36f
                                 val rightMargin = 12f
@@ -201,7 +206,8 @@ fun HeartRateTrendChart(
                                 onSeekTimestamp(tappedTimeMs)
                             }
                         }
-                        .pointerInput(chartStartMs, chartEndMs) {
+                        .pointerInput(hasRealTimeline, chartStartMs, chartEndMs) {
+                            if (!hasRealTimeline) return@pointerInput
                             detectDragGestures { change, _ ->
                                 change.consume()
                                 val leftMargin = 36f
@@ -245,84 +251,95 @@ fun HeartRateTrendChart(
                         drawContext.canvas.nativeCanvas.drawText("$bpm", 4f, y + 3f, textPaint)
                     }
 
-                    // Build Curve Points
+                    // Build Curve Points only when real HR samples exist
                     val effectivePoints = visiblePoints
+                    if (effectivePoints.isEmpty()) {
+                        val emptyPaint = Paint().apply {
+                            color = android.graphics.Color.rgb(96, 112, 128)
+                            textSize = 11.sp.toPx()
+                            isAntiAlias = true
+                        }
+                        drawContext.canvas.nativeCanvas.drawText(
+                            "N/A — Awaiting real HR data from Polar H10",
+                            leftMargin + 10f,
+                            topMargin + plotH * 0.54f,
+                            emptyPaint
+                        )
+                    } else {
+                        val hrPath = Path()
+                        val areaPath = Path()
+                        var started = false
 
-                    val hrPath = Path()
-                    val areaPath = Path()
-                    var started = false
+                        effectivePoints.forEachIndexed { index, pt ->
+                            val timeFrac = if (chartEndMs > chartStartMs) {
+                                (pt.first - chartStartMs).toFloat() / (chartEndMs - chartStartMs).toFloat()
+                            } else 0f
+                            val x = leftMargin + (timeFrac * plotW).coerceIn(0f, plotW)
+                            val normY = ((pt.second.toFloat() - yMinHr) / hrRange).coerceIn(0f, 1f)
+                            val y = (topMargin + plotH) - (normY * plotH)
 
-                    effectivePoints.forEachIndexed { index, pt ->
-                        val timeFrac = if (chartEndMs > chartStartMs) {
-                            (pt.first - chartStartMs).toFloat() / (chartEndMs - chartStartMs).toFloat()
-                        } else 0f
-                        val x = leftMargin + (timeFrac * plotW).coerceIn(0f, plotW)
-                        val normY = ((pt.second.toFloat() - yMinHr) / hrRange).coerceIn(0f, 1f)
-                        val y = (topMargin + plotH) - (normY * plotH)
+                            if (!started) {
+                                hrPath.moveTo(x, y)
+                                areaPath.moveTo(x, topMargin + plotH)
+                                areaPath.lineTo(x, y)
+                                started = true
+                            } else {
+                                hrPath.lineTo(x, y)
+                                areaPath.lineTo(x, y)
+                            }
 
-                        if (!started) {
-                            hrPath.moveTo(x, y)
-                            areaPath.moveTo(x, topMargin + plotH)
-                            areaPath.lineTo(x, y)
-                            started = true
-                        } else {
-                            hrPath.lineTo(x, y)
-                            areaPath.lineTo(x, y)
+                            if (index == effectivePoints.lastIndex) {
+                                areaPath.lineTo(x, topMargin + plotH)
+                                areaPath.close()
+                            }
                         }
 
-                        if (index == effectivePoints.lastIndex) {
-                            areaPath.lineTo(x, topMargin + plotH)
-                            areaPath.close()
+                        drawPath(
+                            path = areaPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(MedicalTeal.copy(alpha = 0.25f), MedicalTeal.copy(alpha = 0.02f)),
+                                startY = topMargin,
+                                endY = topMargin + plotH
+                            )
+                        )
+
+                        drawPath(
+                            path = hrPath,
+                            color = MedicalTeal,
+                            style = Stroke(width = 2.2f)
+                        )
+
+                        if (hasRealTimeline && currentCursorTimeMs in chartStartMs..chartEndMs) {
+                            val cursorFrac = (currentCursorTimeMs - chartStartMs).toFloat() / (chartEndMs - chartStartMs).toFloat()
+                            val cursorX = leftMargin + cursorFrac * plotW
+                            val halfWinFrac = ((windowDurationSeconds * 500f) / (chartEndMs - chartStartMs).toFloat()) * plotW
+                            val winW = (halfWinFrac * 2f).coerceIn(6f, 40f)
+
+                            drawRect(
+                                color = MedicalRed.copy(alpha = 0.22f),
+                                topLeft = Offset(cursorX - winW / 2f, topMargin),
+                                size = Size(winW, plotH)
+                            )
+
+                            drawLine(
+                                color = MedicalRed,
+                                start = Offset(cursorX, topMargin),
+                                end = Offset(cursorX, topMargin + plotH),
+                                strokeWidth = 2f
+                            )
+                        }
+
+                        if (hasRealTimeline) {
+                            val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+                            val tStartStr = timeFormat.format(Date(chartStartMs))
+                            val tMidStr = timeFormat.format(Date(chartStartMs + (chartEndMs - chartStartMs) / 2))
+                            val tEndStr = timeFormat.format(Date(chartEndMs))
+
+                            drawContext.canvas.nativeCanvas.drawText(tStartStr, leftMargin, h - 2f, textPaint)
+                            drawContext.canvas.nativeCanvas.drawText(tMidStr, leftMargin + plotW * 0.5f - 16f, h - 2f, textPaint)
+                            drawContext.canvas.nativeCanvas.drawText(tEndStr, leftMargin + plotW - 24f, h - 2f, textPaint)
                         }
                     }
-
-                    // Gradient fill under HR curve
-                    drawPath(
-                        path = areaPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(MedicalTeal.copy(alpha = 0.25f), MedicalTeal.copy(alpha = 0.02f)),
-                            startY = topMargin,
-                            endY = topMargin + plotH
-                        )
-                    )
-
-                    // Draw HR line
-                    drawPath(
-                        path = hrPath,
-                        color = MedicalTeal,
-                        style = Stroke(width = 2.2f)
-                    )
-
-                    // Draw current ECG strip visible window indicator (Scrubber band)
-                    if (currentCursorTimeMs in chartStartMs..chartEndMs) {
-                        val cursorFrac = (currentCursorTimeMs - chartStartMs).toFloat() / (chartEndMs - chartStartMs).toFloat()
-                        val cursorX = leftMargin + cursorFrac * plotW
-                        val halfWinFrac = ((windowDurationSeconds * 500f) / (chartEndMs - chartStartMs).toFloat()) * plotW
-                        val winW = (halfWinFrac * 2f).coerceIn(6f, 40f)
-
-                        drawRect(
-                            color = MedicalRed.copy(alpha = 0.22f),
-                            topLeft = Offset(cursorX - winW / 2f, topMargin),
-                            size = Size(winW, plotH)
-                        )
-
-                        drawLine(
-                            color = MedicalRed,
-                            start = Offset(cursorX, topMargin),
-                            end = Offset(cursorX, topMargin + plotH),
-                            strokeWidth = 2f
-                        )
-                    }
-
-                    // Draw time labels at start, middle, and end
-                    val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
-                    val tStartStr = timeFormat.format(Date(chartStartMs))
-                    val tMidStr = timeFormat.format(Date(chartStartMs + (chartEndMs - chartStartMs) / 2))
-                    val tEndStr = timeFormat.format(Date(chartEndMs))
-
-                    drawContext.canvas.nativeCanvas.drawText(tStartStr, leftMargin, h - 2f, textPaint)
-                    drawContext.canvas.nativeCanvas.drawText(tMidStr, leftMargin + plotW * 0.5f - 16f, h - 2f, textPaint)
-                    drawContext.canvas.nativeCanvas.drawText(tEndStr, leftMargin + plotW - 24f, h - 2f, textPaint)
                 }
             }
         }

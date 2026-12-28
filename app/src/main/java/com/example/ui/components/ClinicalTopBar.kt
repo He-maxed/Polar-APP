@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
@@ -45,12 +46,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ble.BleConnectionState
+import com.example.model.SignalQualityState
+import com.example.model.SignalQualityStatus
 import com.example.ui.theme.ClinicalBorder
 import com.example.ui.theme.ClinicalCardBg
 import com.example.ui.theme.ClinicalSurface
 import com.example.ui.theme.ClinicalTextPrimary
 import com.example.ui.theme.ClinicalTextSecondary
 import com.example.ui.theme.MedicalGreen
+import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
 
@@ -65,11 +69,13 @@ fun ClinicalTopBar(
     onOpenRecordings: () -> Unit,
     onNewDetection: () -> Unit,
     onToggleRecording: () -> Unit,
-    isIgnoringBatteryOptimizations: Boolean,
-    onRequestBatteryOptimizations: () -> Unit,
+    allSurvivalPermissionsGranted: Boolean = false,
+    onOpenPermissionsGuard: () -> Unit = {},
+    signalQuality: SignalQualityStatus = SignalQualityStatus(),
     modifier: Modifier = Modifier
 ) {
     var showStopConfirmationDialog by remember { mutableStateOf(false) }
+    var showDisconnectConfirmationDialog by remember { mutableStateOf(false) }
 
     if (showStopConfirmationDialog) {
         AlertDialog(
@@ -84,7 +90,7 @@ fun ClinicalTopBar(
             },
             text = {
                 Text(
-                    text = "Are you sure you want to stop recording? All ECG data points and arrhythmia detection logs will be saved safely to the local database.",
+                    text = "Are you sure you want to stop recording? All ECG, ACC, and HR data plus arrhythmia logs will be saved safely.",
                     fontSize = 13.sp,
                     color = ClinicalTextSecondary
                 )
@@ -96,7 +102,9 @@ fun ClinicalTopBar(
                         onToggleRecording()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MedicalRed),
-                    modifier = Modifier.testTag("dialog_confirm_stop_rec")
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("dialog_confirm_stop_rec")
                 ) {
                     Text("Stop & Save", fontWeight = FontWeight.Bold)
                 }
@@ -104,9 +112,56 @@ fun ClinicalTopBar(
             dismissButton = {
                 OutlinedButton(
                     onClick = { showStopConfirmationDialog = false },
-                    modifier = Modifier.testTag("dialog_cancel_stop_rec")
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("dialog_cancel_stop_rec")
                 ) {
                     Text("Keep Recording")
+                }
+            }
+        )
+    }
+
+    if (showDisconnectConfirmationDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisconnectConfirmationDialog = false },
+            title = {
+                Text(
+                    text = "Disconnect Polar H10?",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    color = ClinicalTextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to disconnect from your Polar H10 strap? Live ECG streaming and arrhythmia capture will pause until you reconnect.",
+                    fontSize = 13.sp,
+                    color = ClinicalTextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDisconnectConfirmationDialog = false
+                        onToggleConnection()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MedicalRed),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("dialog_confirm_disconnect")
+                ) {
+                    Text("Disconnect", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showDisconnectConfirmationDialog = false },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("dialog_cancel_disconnect")
+                ) {
+                    Text("Keep Connected")
                 }
             }
         )
@@ -131,10 +186,30 @@ fun ClinicalTopBar(
                     fontSize = 18.sp,
                     color = ClinicalTextPrimary
                 )
+                val statusSub = when {
+                    isRecording && signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT ->
+                        "REC Active • Strap Contact Lost!"
+                    isRecording -> "Continuous Holter Recording Active"
+                    connectionState is BleConnectionState.Connected && signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT ->
+                        "H10 Connected • Poor Skin Contact"
+                    connectionState is BleConnectionState.Connected && signalQuality.state == SignalQualityState.MOTION_ARTIFACT ->
+                        "H10 Connected • Motion / EMG Artifact"
+                    connectionState is BleConnectionState.Connected ->
+                        "H10 Connected • Skin Contact OK"
+                    else -> "Ready to Record"
+                }
+                val statusColor = when {
+                    signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT -> MedicalRed
+                    signalQuality.state == SignalQualityState.MOTION_ARTIFACT -> MedicalOrange
+                    isRecording -> MedicalRed
+                    connectionState is BleConnectionState.Connected -> MedicalGreen
+                    else -> ClinicalTextSecondary
+                }
                 Text(
-                    text = if (isRecording) "Continuous 48h Session Active" else "Ready to Record",
+                    text = statusSub,
                     fontSize = 11.sp,
-                    color = if (isRecording) MedicalRed else ClinicalTextSecondary
+                    fontWeight = if (connectionState is BleConnectionState.Connected || isRecording) FontWeight.SemiBold else FontWeight.Normal,
+                    color = statusColor
                 )
             }
 
@@ -154,7 +229,7 @@ fun ClinicalTopBar(
                             onToggleRecording()
                         }
                     }
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
                     .testTag("topbar_corner_rec_btn"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -206,7 +281,13 @@ fun ClinicalTopBar(
                     is BleConnectionState.Scanning -> "Scanning"
                     else -> "Connect"
                 },
-                onClick = onToggleConnection,
+                onClick = {
+                    if (connectionState is BleConnectionState.Connected) {
+                        showDisconnectConfirmationDialog = true
+                    } else {
+                        onToggleConnection()
+                    }
+                },
                 testTag = "topbar_btn_bluetooth"
             )
 
@@ -240,17 +321,17 @@ fun ClinicalTopBar(
                 testTag = "topbar_btn_analyze"
             )
 
-            // Battery optimization (deep-sleep survival)
+            // 24/7 Survival Permissions Guard
             TopActionItem(
                 icon = {
                     Box(contentAlignment = Alignment.TopEnd) {
                         Icon(
-                            imageVector = Icons.Outlined.BatteryFull,
-                            contentDescription = "Battery Optimization",
-                            tint = if (isIgnoringBatteryOptimizations) MedicalGreen else MedicalRed,
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = "24/7 Holter Survival Guard",
+                            tint = if (allSurvivalPermissionsGranted) MedicalGreen else MedicalRed,
                             modifier = Modifier.size(24.dp)
                         )
-                        if (!isIgnoringBatteryOptimizations) {
+                        if (!allSurvivalPermissionsGranted) {
                             Box(
                                 modifier = Modifier
                                     .size(7.dp)
@@ -260,9 +341,9 @@ fun ClinicalTopBar(
                         }
                     }
                 },
-                label = if (isIgnoringBatteryOptimizations) "Battery OK" else "Battery Lock",
-                onClick = onRequestBatteryOptimizations,
-                testTag = "topbar_btn_battery_optimization"
+                label = if (allSurvivalPermissionsGranted) "Guard OK" else "Guard Perms",
+                onClick = onOpenPermissionsGuard,
+                testTag = "topbar_btn_permissions_guard"
             )
         }
 
@@ -289,7 +370,7 @@ fun ClinicalTopBar(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "Battery: $batteryPercent %",
+                    text = if (batteryPercent > 0) "Battery: $batteryPercent %" else "Battery: N/A",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = ClinicalTextPrimary
@@ -306,7 +387,7 @@ fun ClinicalTopBar(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "${heartRateBpm}bpm",
+                    text = if (heartRateBpm > 0) "$heartRateBpm bpm" else "- bpm",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = ClinicalTextPrimary
@@ -326,7 +407,7 @@ fun ClinicalTopBar(
                 val mins = (recordingDurationSeconds % 3600) / 60
                 val secs = recordingDurationSeconds % 60
                 Text(
-                    text = "${hours} h ${mins} m ${secs} s",
+                    text = if (isRecording || recordingDurationSeconds > 0L) "${hours} h ${mins} m ${secs} s" else "-",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = ClinicalTextPrimary

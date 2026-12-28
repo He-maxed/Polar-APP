@@ -65,16 +65,22 @@ object ActivityProcessor {
                 }
             }
 
-            val tIdx = ((idx.toFloat() / accelMag.size.toFloat()) * (timestampsMs.size - 1))
+            val tStartIdx = ((idx.toFloat() / accelMag.size.toFloat()) * (timestampsMs.size - 1))
                 .toInt()
                 .coerceIn(0, timestampsMs.size - 1)
-            val t = timestampsMs[tIdx]
+            val tEndIdx = (((idx + chunkSize).toFloat() / accelMag.size.toFloat()) * (timestampsMs.size - 1))
+                .toInt()
+                .coerceIn(tStartIdx, timestampsMs.size - 1)
+            val tStart = timestampsMs[tStartIdx]
+            val tEnd = timestampsMs[tEndIdx]
+            val chunkMinutes = (tEnd - tStart) / 60000f
 
-            val chunkMinutes = 2.5f
-            val localCadence = (chunkSteps / chunkMinutes) * 60f
-            val localVel = (chunkSteps * strideLengthMeters / 1000f) / (chunkMinutes / 60f)
-            velSeries.add(Pair(t, localVel.coerceIn(0f, 15f)))
-            cadSeries.add(Pair(t, localCadence.coerceIn(0f, 160f)))
+            if (chunkMinutes > 0.001f) {
+                val localCadence = chunkSteps / chunkMinutes
+                val localVel = (chunkSteps * strideLengthMeters / 1000f) / (chunkMinutes / 60f)
+                velSeries.add(Pair(tStart, localVel.coerceIn(0f, 30f)))
+                cadSeries.add(Pair(tStart, localCadence.coerceIn(0f, 220f)))
+            }
             idx += chunkSize
         }
 

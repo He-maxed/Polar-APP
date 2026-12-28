@@ -1,6 +1,8 @@
 package com.example
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
@@ -33,25 +37,32 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.ble.BleConnectionState
+import com.example.ble.RootKeepAliveManager
 import com.example.ui.AppTab
 import com.example.ui.MainViewModel
+import kotlinx.coroutines.launch
 import com.example.ui.components.ClinicalBottomNavigation
 import com.example.ui.components.ClinicalTopBar
-import com.example.ui.screens.SavedSessionsView
+import com.example.ui.components.PermissionsGuardDialog
 import com.example.ui.screens.ActivityView
+import com.example.ui.screens.ArrhythmiaSnapshotsView
 import com.example.ui.screens.DetailStripView
+import com.example.ui.screens.HolterReportView
 import com.example.ui.screens.HrvView
 import com.example.ui.screens.OscilloscopeView
 import com.example.ui.screens.PeriodicResearchView
+import com.example.ui.screens.SavedSessionsView
 import com.example.ui.screens.WaveAnalysisView
 import com.example.ui.theme.ClinicalBg
 import com.example.ui.theme.ClinicalSurface
@@ -59,8 +70,64 @@ import com.example.ui.theme.MedicalTeal
 import com.example.ui.theme.MyApplicationTheme
 
 private fun Context.isIgnoringBatteryOptimizations(): Boolean {
-    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-    return pm.isIgnoringBatteryOptimizations(packageName)
+    return try {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        pm.isIgnoringBatteryOptimizations(packageName)
+    } catch (_: Exception) {
+        false
+    }
+}
+
+private fun Context.hasRequiredBluetoothPermissions(): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+    } else {
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
+}
+
+private fun Context.hasNotificationPermission(): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+}
+
+internal fun requiredStartupPermissionsForSdk(sdkInt: Int): List<String> {
+    return when {
+        sdkInt >= Build.VERSION_CODES.TIRAMISU -> listOf(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.POST_NOTIFICATIONS
+        )
+        sdkInt >= Build.VERSION_CODES.S -> listOf(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT
+        )
+        else -> listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+}
+
+private fun Context.isBluetoothAdapterEnabled(): Boolean {
+    return try {
+        val bm = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        bm?.adapter?.isEnabled == true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+private fun Context.requiredBluetoothPermissionArray(): Array<String> {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        arrayOf(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT
+        )
+    } else {
+        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
 }
 
 private fun Context.requestDisableBatteryOptimizations() {
@@ -71,8 +138,23 @@ private fun Context.requestDisableBatteryOptimizations() {
                 Uri.parse("package:$packageName")
             )
         )
-    } catch (e: Exception) {
-        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    } catch (_: Exception) {
+        try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        } catch (_: Exception) {
+        }
+    }
+}
+
+private fun Context.openAppDetailsSettings() {
+    try {
+        startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")
+            )
+        )
+    } catch (_: Exception) {
     }
 }
 
@@ -117,6 +199,8 @@ fun MainAppScreen(viewModel: MainViewModel) {
 
     val liveBuffer by viewModel.liveOscilloscopeBuffer.collectAsState()
     val isLivePaused by viewModel.isLivePaused.collectAsState()
+    val liveSnapshots by viewModel.liveSnapshots.collectAsState()
+    val liveRhythmEvents by viewModel.liveRhythmEvents.collectAsState()
 
     val waveAnalysis by viewModel.waveAnalysis.collectAsState()
     val hrvResult by viewModel.hrvResult.collectAsState()
@@ -124,11 +208,50 @@ fun MainAppScreen(viewModel: MainViewModel) {
     val savedSessions by viewModel.savedSessions.collectAsState()
     val analysisSourceMode by viewModel.analysisSourceMode.collectAsState()
     val rhythmEvents by viewModel.rhythmEvents.collectAsState()
-
-    // var showSessionsDialog by remember { mutableStateOf(false) }
+    val capturedArrhythmias by viewModel.capturedArrhythmias.collectAsState()
+    val holterReport by viewModel.holterReport.collectAsState()
+    val signalQuality by viewModel.signalQuality.collectAsState()
+    val stHistory by viewModel.stHistory.collectAsState()
+    val stEvents by viewModel.stEvents.collectAsState()
+    val pdfExportStatus by viewModel.pdfExportStatus.collectAsState()
+    val pendingSavePdfFile by viewModel.pendingSavePdfFile.collectAsState()
+    val lastHolterExportFolder by viewModel.lastHolterExportFolder.collectAsState()
 
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var isIgnoringBatteryOptimizations by remember { mutableStateOf(context.isIgnoringBatteryOptimizations()) }
+    var hasBluetoothPerms by remember { mutableStateOf(context.hasRequiredBluetoothPermissions()) }
+    var hasNotificationPerm by remember { mutableStateOf(context.hasNotificationPermission()) }
+    var rootKeepAliveState by remember { mutableStateOf(RootKeepAliveManager.getCurrentState(context)) }
+    var showPermissionsGuardDialog by remember { mutableStateOf(false) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(pdfExportStatus) {
+        val msg = pdfExportStatus
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearPdfExportStatus()
+        }
+    }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.copyPendingPdfToUri(context, uri)
+        }
+    }
+
+    // Trigger SAF picker automatically when user explicitly chooses "Save PDF File"
+    var pendingSaveTrigger by remember { mutableStateOf(false) }
+    LaunchedEffect(pendingSavePdfFile, pendingSaveTrigger) {
+        val file = pendingSavePdfFile
+        if (pendingSaveTrigger && file != null) {
+            pendingSaveTrigger = false
+            savePdfLauncher.launch(file.name)
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -137,6 +260,9 @@ fun MainAppScreen(viewModel: MainViewModel) {
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.onDisplayResumed()
                     isIgnoringBatteryOptimizations = context.isIgnoringBatteryOptimizations()
+                    hasBluetoothPerms = context.hasRequiredBluetoothPermissions()
+                    hasNotificationPerm = context.hasNotificationPermission()
+                    rootKeepAliveState = RootKeepAliveManager.getCurrentState(context)
                 }
                 Lifecycle.Event.ON_PAUSE -> viewModel.onDisplayPaused()
                 else -> Unit
@@ -146,9 +272,19 @@ fun MainAppScreen(viewModel: MainViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val enableBluetoothLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { _ ->
+        if (context.isBluetoothAdapterEnabled() && context.hasRequiredBluetoothPermissions()) {
+            viewModel.startHolterService()
+            viewModel.startScan()
+        }
+    }
+
     val postNotificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasNotificationPerm = granted || context.hasNotificationPermission()
         if (granted) {
             viewModel.startHolterService()
             viewModel.refreshHolterNotification()
@@ -159,32 +295,130 @@ fun MainAppScreen(viewModel: MainViewModel) {
         context.getSharedPreferences("polar_holter_prefs", Context.MODE_PRIVATE)
     }
 
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            postNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    val startupPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        hasBluetoothPerms = context.hasRequiredBluetoothPermissions()
+        hasNotificationPerm = context.hasNotificationPermission()
+        isIgnoringBatteryOptimizations = context.isIgnoringBatteryOptimizations()
+
+        if (hasBluetoothPerms) {
+            viewModel.startHolterService()
+            viewModel.refreshHolterNotification()
+            if (connectionState is BleConnectionState.Disconnected && context.isBluetoothAdapterEnabled()) {
+                viewModel.startScan()
+            }
         }
-        if (!isIgnoringBatteryOptimizations && !batteryPromptPrefs.getBoolean("battery_opt_prompted", false)) {
-            batteryPromptPrefs.edit().putBoolean("battery_opt_prompted", true).apply()
-            context.requestDisableBatteryOptimizations()
+
+        if (!hasBluetoothPerms || !hasNotificationPerm || !isIgnoringBatteryOptimizations) {
+            batteryPromptPrefs.edit().putBoolean("battery_guard_prompted", true).apply()
+            showPermissionsGuardDialog = true
         }
     }
 
-    // BLE Permission Launcher for Android 12+
+    LaunchedEffect(Unit) {
+        val missingRuntimePerms = requiredStartupPermissionsForSdk(Build.VERSION.SDK_INT).filter { perm ->
+            ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missingRuntimePerms.isNotEmpty()) {
+            // Ask for all required Bluetooth & Notification permissions cleanly first without Activity steals
+            startupPermissionLauncher.launch(missingRuntimePerms.toTypedArray())
+        } else {
+            viewModel.startHolterService()
+            if (!isIgnoringBatteryOptimizations && !batteryPromptPrefs.getBoolean("battery_guard_prompted", false)) {
+                batteryPromptPrefs.edit().putBoolean("battery_guard_prompted", true).apply()
+                showPermissionsGuardDialog = true
+            }
+        }
+    }
+
+    // Version-accurate BLE Permission Launcher (never mixes POST_NOTIFICATIONS into BLE scan check!)
+    var startScanAfterBleGrant by remember { mutableStateOf(true) }
     val blePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val allGranted = permissions.values.all { it }
-        if (allGranted) {
+    ) { _ ->
+        hasBluetoothPerms = context.hasRequiredBluetoothPermissions()
+        if (hasBluetoothPerms) {
+            viewModel.startHolterService()
+            if (startScanAfterBleGrant) {
+                if (context.isBluetoothAdapterEnabled()) {
+                    viewModel.startScan()
+                } else {
+                    try {
+                        enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                    } catch (_: Exception) {
+                        viewModel.startScan()
+                    }
+                }
+            }
+        }
+    }
+
+    val triggerBluetoothConnect: () -> Unit = {
+        if (connectionState is BleConnectionState.Connected ||
+            connectionState is BleConnectionState.Connecting ||
+            connectionState is BleConnectionState.Scanning
+        ) {
+            viewModel.disconnect()
+        } else if (!context.hasRequiredBluetoothPermissions()) {
+            startScanAfterBleGrant = true
+            blePermissionLauncher.launch(context.requiredBluetoothPermissionArray())
+        } else if (!context.isBluetoothAdapterEnabled()) {
+            try {
+                enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            } catch (_: Exception) {
+                viewModel.startHolterService()
+                viewModel.startScan()
+            }
+        } else {
             viewModel.startHolterService()
             viewModel.startScan()
         }
     }
 
+    if (showPermissionsGuardDialog) {
+        PermissionsGuardDialog(
+            hasBluetoothPermission = hasBluetoothPerms,
+            hasNotificationPermission = hasNotificationPerm,
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+            rootKeepAliveState = rootKeepAliveState,
+            onRequestBluetooth = {
+                startScanAfterBleGrant = false
+                blePermissionLauncher.launch(context.requiredBluetoothPermissionArray())
+            },
+            onRequestNotification = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    postNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            onRequestBatteryOptimization = {
+                context.requestDisableBatteryOptimizations()
+            },
+            onEnableRootKeepAlive = {
+                rootKeepAliveState = rootKeepAliveState.copy(isBusy = true, statusMessage = "Requesting root permission...")
+                coroutineScope.launch {
+                    rootKeepAliveState = RootKeepAliveManager.enableRootKeepAlive(context)
+                }
+            },
+            onDisableRootKeepAlive = {
+                rootKeepAliveState = rootKeepAliveState.copy(isBusy = true, statusMessage = "Disabling root keep-alive...")
+                coroutineScope.launch {
+                    rootKeepAliveState = RootKeepAliveManager.disableRootKeepAlive(context)
+                }
+            },
+            onOpenAppSettings = {
+                context.openAppDetailsSettings()
+            },
+            onDismiss = { showPermissionsGuardDialog = false }
+        )
+    }
+
+    val allSurvivalPermsOk = hasBluetoothPerms && hasNotificationPerm && isIgnoringBatteryOptimizations
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = ClinicalBg,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             Column {
                 ClinicalTopBar(
@@ -193,32 +427,16 @@ fun MainAppScreen(viewModel: MainViewModel) {
                     heartRateBpm = heartRate,
                     recordingDurationSeconds = recordingDuration,
                     isRecording = isRecording,
-                    onToggleConnection = {
-                        if (connectionState is BleConnectionState.Connected) {
-                            viewModel.disconnect()
-                        } else {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                blePermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.BLUETOOTH_SCAN,
-                                        Manifest.permission.BLUETOOTH_CONNECT,
-                                        Manifest.permission.POST_NOTIFICATIONS
-                                    )
-                                )
-                            } else {
-                                viewModel.startScan()
-                            }
-                        }
-                    },
+                    onToggleConnection = triggerBluetoothConnect,
                     onOpenRecordings = { viewModel.selectTab(AppTab.SAVED_RECORDINGS) },
                     onNewDetection = { viewModel.analyzeFromBeginning() },
                     onToggleRecording = { viewModel.toggleRecording() },
-                    isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-                    onRequestBatteryOptimizations = { context.requestDisableBatteryOptimizations() },
+                    allSurvivalPermissionsGranted = allSurvivalPermsOk,
+                    onOpenPermissionsGuard = { showPermissionsGuardDialog = true },
+                    signalQuality = signalQuality,
                     modifier = Modifier.statusBarsPadding()
                 )
-                
-                // NEW: 2 Tabs on top where 1 is live and 1 for previous recordings/analysis
+
                 TabRow(
                     selectedTabIndex = if (selectedTab == AppTab.LIVE_OSCILLOSCOPE) 0 else 1,
                     containerColor = ClinicalSurface,
@@ -235,16 +453,18 @@ fun MainAppScreen(viewModel: MainViewModel) {
                     Tab(
                         selected = selectedTab == AppTab.LIVE_OSCILLOSCOPE,
                         onClick = { viewModel.selectTab(AppTab.LIVE_OSCILLOSCOPE) },
-                        text = { Text("Live Stream", fontWeight = FontWeight.Bold) }
+                        text = { Text("Live ECG Stream", fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.testTag("top_mode_live")
                     )
                     Tab(
                         selected = selectedTab != AppTab.LIVE_OSCILLOSCOPE,
-                        onClick = { 
+                        onClick = {
                             if (selectedTab == AppTab.LIVE_OSCILLOSCOPE) {
                                 viewModel.selectTab(AppTab.PERIODIC)
                             }
                         },
-                        text = { Text("Recordings & Analysis", fontWeight = FontWeight.Bold) }
+                        text = { Text("Analysis & Holter", fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.testTag("top_mode_analysis")
                     )
                 }
             }
@@ -262,6 +482,39 @@ fun MainAppScreen(viewModel: MainViewModel) {
                 .padding(innerPadding)
         ) {
             when (selectedTab) {
+                AppTab.LIVE_OSCILLOSCOPE -> {
+                    OscilloscopeView(
+                        liveBuffer = liveBuffer,
+                        heartRateBpm = heartRate,
+                        isPaused = isLivePaused,
+                        isRecording = isRecording,
+                        recordingDurationSeconds = recordingDuration,
+                        connectionState = connectionState,
+                        hasBluetoothPermissions = hasBluetoothPerms,
+                        onOpenPermissionsGuard = {
+                            if (!hasBluetoothPerms) {
+                                startScanAfterBleGrant = true
+                                blePermissionLauncher.launch(context.requiredBluetoothPermissionArray())
+                            } else {
+                                showPermissionsGuardDialog = true
+                            }
+                        },
+                        onToggleConnection = triggerBluetoothConnect,
+                        onTogglePause = { viewModel.toggleLivePause() },
+                        onBookmarkSnippet = { viewModel.bookmarkSymptomSnippet(it) },
+                        rhythmEvents = liveRhythmEvents,
+                        liveSnapshots = liveSnapshots,
+                        signalQuality = signalQuality,
+                        onJumpToSnippet = { timestamp -> viewModel.jumpToSnippet(timestamp) },
+                        onExportSnapshotPdf = { snap -> viewModel.exportSnapshotPdf(context, snap, openOrShare = true) },
+                        onSaveSnapshotPdf = { snap ->
+                            pendingSaveTrigger = true
+                            viewModel.exportSnapshotPdf(context, snap, openOrShare = false)
+                        },
+                        onOpenSnapshotInStrip = { snap -> viewModel.jumpToSnapshot(snap) },
+                        onOpenAllSnapshots = { viewModel.selectTab(AppTab.ARRHYTHMIA_SNAPSHOTS) }
+                    )
+                }
                 AppTab.PERIODIC -> {
                     PeriodicResearchView(
                         svebCount = svebCount,
@@ -271,22 +524,19 @@ fun MainAppScreen(viewModel: MainViewModel) {
                         sessionTimestamp = sessionTimestamp,
                         sessionDuration = sessionDuration,
                         rhythmEvents = rhythmEvents,
+                        capturedSnapshotCount = capturedArrhythmias.size,
+                        holterReport = holterReport,
                         analysisSourceMode = analysisSourceMode,
                         hrHistory = hrHistory,
+                        stHistory = stHistory,
+                        stEvents = stEvents,
+                        signalQuality = signalQuality,
                         detailViewState = detailViewState,
                         onNavigateTab = { viewModel.selectTab(it) },
-                        onSearchFromBeginning = {
-                            viewModel.analyzeFromBeginning()
-                        },
-                        onJumpToSnippet = { timestamp ->
-                            viewModel.jumpToSnippet(timestamp)
-                        },
-                        onSelectSourceMode = { mode ->
-                            viewModel.setAnalysisSourceMode(mode)
-                        },
-                        onSelectHrZoom = { minutes ->
-                            viewModel.setHrZoom(minutes)
-                        },
+                        onSearchFromBeginning = { viewModel.analyzeFromBeginning() },
+                        onJumpToSnippet = { timestamp -> viewModel.jumpToSnippet(timestamp) },
+                        onSelectSourceMode = { mode -> viewModel.setAnalysisSourceMode(mode) },
+                        onSelectHrZoom = { minutes -> viewModel.setHrZoom(minutes) },
                         onSeekTimestamp = { timestamp ->
                             viewModel.seekToTimestamp(timestamp)
                             viewModel.selectTab(AppTab.ECG_STRIP)
@@ -316,34 +566,56 @@ fun MainAppScreen(viewModel: MainViewModel) {
                         onSeekTimestamp = { viewModel.seekToTimestamp(it) },
                         onStepTime = { viewModel.stepTime(it) },
                         onSelectHrZoom = { viewModel.setHrZoom(it) },
+                        onSetSixRowMode = { viewModel.setDetailSixRowMode(it) },
                         onBack = { viewModel.selectTab(AppTab.PERIODIC) }
                     )
                 }
-                AppTab.LIVE_OSCILLOSCOPE -> {
-                    OscilloscopeView(
-                        liveBuffer = liveBuffer,
-                        heartRateBpm = heartRate,
-                        isPaused = isLivePaused,
-                        isRecording = isRecording,
-                        recordingDurationSeconds = recordingDuration,
-                        onTogglePause = { viewModel.toggleLivePause() },
-                        onBookmarkSnippet = { viewModel.bookmarkSymptomSnippet(it) },
-                        rhythmEvents = rhythmEvents,
-                        onJumpToSnippet = { timestamp ->
-                            viewModel.jumpToSnippet(timestamp)
-                        }
+                AppTab.HOLTER_REPORT -> {
+                    HolterReportView(
+                        report = holterReport,
+                        onRebuildReport = { viewModel.rebuildHolterReportFromAvailableData() },
+                        onExportFullHolterPdf = { viewModel.exportHolterReportPdf(context, openOrShare = true) },
+                        onSaveFullHolterPdf = {
+                            pendingSaveTrigger = true
+                            viewModel.exportHolterReportPdf(context, openOrShare = false, prepareForSaveOnly = true)
+                        },
+                        onExportSnapshotPdf = { snap -> viewModel.exportSnapshotPdf(context, snap, openOrShare = true) },
+                        onSaveSnapshotPdf = { snap ->
+                            pendingSaveTrigger = true
+                            viewModel.exportSnapshotPdf(context, snap, openOrShare = false)
+                        },
+                        onInspectFullStrip = { snap -> viewModel.jumpToSnapshot(snap) },
+                        onViewAllSnapshots = { viewModel.selectTab(AppTab.ARRHYTHMIA_SNAPSHOTS) },
+                        onBack = { viewModel.selectTab(AppTab.PERIODIC) }
+                    )
+                }
+                AppTab.ARRHYTHMIA_SNAPSHOTS -> {
+                    val snapsToDisplay = if (capturedArrhythmias.isNotEmpty()) capturedArrhythmias else liveSnapshots
+                    ArrhythmiaSnapshotsView(
+                        snapshots = snapsToDisplay,
+                        onExportSnapshotPdf = { snap -> viewModel.exportSnapshotPdf(context, snap, openOrShare = true) },
+                        onSaveSnapshotPdf = { snap ->
+                            pendingSaveTrigger = true
+                            viewModel.exportSnapshotPdf(context, snap, openOrShare = false)
+                        },
+                        onInspectFullStrip = { snap -> viewModel.jumpToSnapshot(snap) },
+                        onBack = { viewModel.selectTab(AppTab.PERIODIC) }
                     )
                 }
                 AppTab.SAVED_RECORDINGS -> {
                     SavedSessionsView(
                         sessions = savedSessions,
                         onSelectSession = { session ->
-                            viewModel.loadSavedSession(session)
-                            viewModel.selectTab(AppTab.PERIODIC)
+                            viewModel.loadSavedSession(session, targetTab = AppTab.PERIODIC)
+                        },
+                        onOpenHolterReport = { session ->
+                            viewModel.loadSavedSession(session, targetTab = AppTab.HOLTER_REPORT)
                         },
                         onDeleteSession = { session ->
                             viewModel.deleteSession(session.sessionId)
                         },
+                        lastExportFolder = lastHolterExportFolder,
+                        onExportCurrentFolder = { viewModel.exportCurrentHolterFolder() },
                         onBack = { viewModel.selectTab(AppTab.PERIODIC) }
                     )
                 }
@@ -372,5 +644,6 @@ fun MainAppScreen(viewModel: MainViewModel) {
 
 @Composable
 fun Greeting(name: String, modifier: Modifier = Modifier) {
-    androidx.compose.material3.Text(text = "Hello $name!", modifier = modifier)
+    Text(text = "Hello $name!", modifier = modifier)
 }
+

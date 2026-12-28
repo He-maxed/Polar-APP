@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,6 +66,9 @@ fun WaveAnalysisView(
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     val scrollState = rememberScrollState()
     var selectedItemForInfo by remember { mutableStateOf<WaveAnalysisItem?>(null) }
 
@@ -186,12 +190,40 @@ fun WaveAnalysisView(
 
                 // Table Data Rows
                 val items = waveAnalysis?.items ?: emptyList()
-                items.forEach { item ->
-                    WaveTableRow(
-                        item = item,
-                        onInfoClick = { selectedItemForInfo = item }
+                if (items.isEmpty()) {
+                    val emptySpec = listOf(
+                        "QRS(ms)" to "<120ms",
+                        "PR int.(ms)" to "[120-220]ms",
+                        "QT int.(ms)" to "<450ms",
+                        "ST (µV)" to "± 0.1mV",
+                        "ST80 (µV)" to "± 0.1mV",
+                        "R ampl(µV)" to "<2mV",
+                        "P wave(ms)" to "<120ms"
                     )
-                    Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(ClinicalBorder.copy(alpha = 0.5f)))
+                    emptySpec.forEach { (part, range) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(part, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ClinicalTextPrimary, modifier = Modifier.weight(1.3f))
+                            Text(range, fontSize = 12.sp, color = ClinicalTextSecondary, modifier = Modifier.weight(1.2f))
+                            Text("N/A", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ClinicalTextSecondary, modifier = Modifier.weight(1f))
+                            Text("-", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ClinicalTextSecondary, modifier = Modifier.weight(0.9f))
+                            Spacer(modifier = Modifier.width(32.dp))
+                        }
+                        Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(ClinicalBorder.copy(alpha = 0.5f)))
+                    }
+                } else {
+                    items.forEach { item ->
+                        WaveTableRow(
+                            item = item,
+                            onInfoClick = { selectedItemForInfo = item }
+                        )
+                        Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(ClinicalBorder.copy(alpha = 0.5f)))
+                    }
                 }
             }
         }
@@ -461,13 +493,12 @@ private fun SuperimposedWaveCanvas(
                 if (tPeak.x >= 0) drawCircle(color = Color(0xFFD66260), radius = 7f, center = tPeak)
             }
         } else {
-            // Animated placeholder waiting for beats
-            val waitText = "Awaiting continuous beats from Polar H10..."
+            val waitText = "N/A — Awaiting real beats from Polar H10"
             drawContext.canvas.nativeCanvas.drawText(
                 waitText,
                 leftMargin + 10f,
                 10f + plotH / 2f,
-                paint.apply { textSize = 26f }
+                paint.apply { textSize = 24f }
             )
         }
 

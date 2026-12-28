@@ -219,6 +219,7 @@ object EcgFilter {
         }
 
         fun step(x0: Float): Float {
+            if (!x0.isFinite()) return 0f
             if (!initialized) {
                 hpX1 = x0
                 hpX2 = x0
@@ -245,6 +246,10 @@ object EcgFilter {
             lpY2 = lpY1
             lpY1 = lpY0
 
+            if (!lpY0.isFinite()) {
+                reset()
+                return 0f
+            }
             return lpY0
         }
 

@@ -1,5 +1,6 @@
 package com.example.dsp
 
+import com.example.model.SignalQualityState
 import com.example.model.WaveAnalysisItem
 import com.example.model.WaveAnalysisResult
 import kotlin.math.abs
@@ -13,7 +14,7 @@ object WaveAnalyzer {
         fs: Float
     ): WaveAnalysisResult {
         val nBeats = peaks.size
-        if (nBeats < 3) {
+        if (nBeats < 3 || signal.isEmpty() || fs <= 0f) {
             return WaveAnalysisResult(
                 qrsDurationMs = 0f,
                 prIntervalMs = 0f,
@@ -29,6 +30,7 @@ object WaveAnalyzer {
             )
         }
 
+        val quality = SignalQualityAnalyzer.analyzeSignal(signal, fs)
         val qrsList = ArrayList<Float>()
         val prList = ArrayList<Float>()
         val qtList = ArrayList<Float>()
@@ -40,103 +42,94 @@ object WaveAnalyzer {
         val beatSnippets = ArrayList<FloatArray>()
         val halfWin = (0.4f * fs).toInt() // 400ms before and after R-peak
 
-        // Delineate P, Q, R, S, T for each beat
         for (idx in 1 until nBeats - 1) {
             val r = peaks[idx]
             if (r - halfWin < 0 || r + halfWin >= signal.size) continue
+            if (quality.stateAtSample(r) != SignalQualityState.GOOD_CONTACT) continue
+            if (abs(signal[r]) > 4.5f) continue
 
-            // Extract beat snippet for superimposed plot
+            val isoBase = QrsDetector.estimateLocalPrBaseline(signal, r, fs)
+
             val snippet = FloatArray(halfWin * 2)
             for (k in 0 until halfWin * 2) {
-                snippet[k] = signal[r - halfWin + k]
+                snippet[k] = signal[r - halfWin + k] - isoBase
             }
             if (beatSnippets.size < 30) {
                 beatSnippets.add(snippet)
             }
 
-            // Fiducial identification
-            // 1. Q wave: local minimum between R-70ms and R
-            val qRangeStart = (r - (0.07f * fs).toInt()).coerceAtLeast(0)
-            var qMinIdx = r
-            var qMinVal = signal[r]
+            // QRS Duration using baseline-subtracted Q-onset to J-point
+            val qrsMs = QrsDetector.estimateQrsWidthMs(signal, r, fs)
+            if (qrsMs in 40f..220f) {
+                qrsList.add(qrsMs)
+            }
+
+            // Q wave onset anchor
+            val qRangeStart = (r - (0.060f * fs).toInt()).coerceAtLeast(0)
+            var qOnsetIdx = r
+            var minDistFromBase = Float.MAX_VALUE
             for (k in qRangeStart until r) {
-                if (signal[k] < qMinVal) {
-                    qMinVal = signal[k]
-                    qMinIdx = k
+                val dist = abs(signal[k] - isoBase)
+                if (dist < minDistFromBase) {
+                    minDistFromBase = dist
+                    qOnsetIdx = k
                 }
             }
 
-            // 2. S wave: local minimum between R and R+80ms
-            val sRangeEnd = (r + (0.08f * fs).toInt()).coerceAtMost(signal.size - 1)
-            var sMinIdx = r
-            var sMinVal = signal[r]
-            for (k in r..sRangeEnd) {
-                if (signal[k] < sMinVal) {
-                    sMinVal = signal[k]
-                    sMinIdx = k
-                }
-            }
-
-            // QRS Duration
-            val qrsMs = ((sMinIdx - qMinIdx).coerceAtLeast(1) / fs) * 1000f
-            qrsList.add(qrsMs)
-
-            // 3. P wave: local maximum in PR window (R-240ms to R-80ms)
+            // P wave peak in PR window (R-240ms to R-75ms)
             val pStart = (r - (0.24f * fs).toInt()).coerceAtLeast(0)
-            val pEnd = (r - (0.08f * fs).toInt()).coerceAtLeast(pStart + 1)
+            val pEnd = (r - (0.075f * fs).toInt()).coerceAtLeast(pStart + 1)
             var pMaxIdx = pStart
             var pMaxVal = -Float.MAX_VALUE
             for (k in pStart until pEnd) {
-                if (signal[k] > pMaxVal) {
-                    pMaxVal = signal[k]
+                val rel = signal[k] - isoBase
+                if (rel > pMaxVal) {
+                    pMaxVal = rel
                     pMaxIdx = k
                 }
             }
 
-            // Delineate real P-wave onset and offset baseline crossings
-            val pIsoIndex = (r - (0.26f * fs).toInt()).coerceAtLeast(0)
-            val pBaseline = signal[pIsoIndex]
-            val pThresh = pBaseline + (pMaxVal - pBaseline) * 0.20f
-
+            val pThresh = maxOf(pMaxVal * 0.25f, 0.025f)
             var pOnsetIdx = pMaxIdx
             var pOffsetIdx = pMaxIdx
-            while (pOnsetIdx > pStart && signal[pOnsetIdx] > pThresh) pOnsetIdx--
-            while (pOffsetIdx < pEnd && signal[pOffsetIdx] > pThresh) pOffsetIdx++
+            while (pOnsetIdx > pStart && (signal[pOnsetIdx] - isoBase) > pThresh) pOnsetIdx--
+            while (pOffsetIdx < pEnd && (signal[pOffsetIdx] - isoBase) > pThresh) pOffsetIdx++
 
             val pDurMs = ((pOffsetIdx - pOnsetIdx).coerceAtLeast(1) / fs) * 1000f
-            pWaveList.add(pDurMs)
+            pWaveList.add(pDurMs.coerceIn(40f, 160f))
 
-            // PR Interval: P peak to Q peak
-            val prMs = ((qMinIdx - pMaxIdx).coerceAtLeast(1) / fs) * 1000f
+            val prMs = ((qOnsetIdx - pOnsetIdx).coerceAtLeast(1) / fs) * 1000f
             prList.add(prMs.coerceIn(80f, 300f))
 
-            // 4. T wave: local maximum in ST-T window (R+120ms to R+380ms)
-            val tStart = (r + (0.12f * fs).toInt()).coerceAtMost(signal.size - 1)
-            val tEnd = (r + (0.38f * fs).toInt()).coerceAtMost(signal.size - 1)
+            // T wave peak in ST-T window (R+140ms to R+400ms)
+            val tStart = (r + (0.14f * fs).toInt()).coerceAtMost(signal.size - 1)
+            val tEnd = (r + (0.40f * fs).toInt()).coerceAtMost(signal.size - 1)
             var tMaxIdx = tStart
-            var tMaxVal = -Float.MAX_VALUE
+            var tMaxAmp = -Float.MAX_VALUE
             for (k in tStart until tEnd) {
-                if (signal[k] > tMaxVal) {
-                    tMaxVal = signal[k]
+                val amp = abs(signal[k] - isoBase)
+                if (amp > tMaxAmp) {
+                    tMaxAmp = amp
                     tMaxIdx = k
                 }
             }
 
-            // QT Interval: Q to T offset
-            val qtMs = ((tMaxIdx - qMinIdx + (0.06f * fs).toInt()) / fs) * 1000f
-            qtList.add(qtMs.coerceIn(200f, 600f))
+            // Walk right from T-peak to baseline T-end
+            var tEndIdx = tMaxIdx
+            val tThresh = maxOf(tMaxAmp * 0.18f, 0.03f)
+            val tLim = (tMaxIdx + (0.12f * fs).toInt()).coerceAtMost(signal.size - 1)
+            while (tEndIdx < tLim && abs(signal[tEndIdx] - isoBase) > tThresh) tEndIdx++
 
-            // ST and ST80 deviation in microvolts
-            val stMv = QrsDetector.measureStSegmentMv(signal, r, fs)
-            stList.add(stMv * 1000f) // convert mV to µV
+            val qtMs = ((tEndIdx - qOnsetIdx) / fs) * 1000f
+            qtList.add(qtMs.coerceIn(220f, 560f))
 
-            val st80Idx = (r + (0.08f * fs).toInt()).coerceAtMost(signal.size - 1)
-            val isoelectricIdx = (r - (0.08f * fs).toInt()).coerceAtLeast(0)
-            val st80Uv = (signal[st80Idx] - signal[isoelectricIdx]) * 1000f
-            st80List.add(st80Uv)
+            // ST60 and ST80 deviation in microvolts relative to flat PR baseline
+            val (st60Mv, st80Mv) = QrsDetector.measureSt60AndSt80Mv(signal, r, fs)
+            stList.add(st60Mv * 1000f)
+            st80List.add(st80Mv * 1000f)
 
             // R Amplitude in µV
-            rAmpList.add(abs(signal[r]) * 1000f)
+            rAmpList.add(abs(signal[r] - isoBase) * 1000f)
         }
 
         if (qrsList.isEmpty()) {
@@ -155,19 +148,17 @@ object WaveAnalyzer {
             )
         }
 
-        val meanQrs = qrsList.average().toFloat()
-        val meanPr = prList.average().toFloat()
-        val meanQt = qtList.average().toFloat()
-        val meanSt = stList.average().toFloat()
-        val meanSt80 = st80List.average().toFloat()
-        val meanR = rAmpList.average().toFloat()
-        val meanP = pWaveList.average().toFloat()
+        val meanQrs = medianOf(qrsList)
+        val meanPr = medianOf(prList)
+        val meanQt = medianOf(qtList)
+        val meanSt = medianOf(stList)
+        val meanSt80 = medianOf(st80List)
+        val meanR = medianOf(rAmpList)
+        val meanP = medianOf(pWaveList)
 
-        // Corrected QT (Bazett formula: QTc = QT / sqrt(RR))
-        val avgRrSec = if (peaks.size > 1) ((peaks.last() - peaks.first()) / fs) / (peaks.size - 1) else 0.8f
-        val qtcBazett = meanQt / sqrt(avgRrSec.coerceAtLeast(0.3f))
+        val avgRrSec = if (peaks.size > 1) ((peaks.last() - peaks.first()) / fs) / (peaks.size - 1) else 0f
+        val qtcBazett = if (avgRrSec > 0f) meanQt / sqrt(avgRrSec.coerceAtLeast(0.35f)) else 0f
 
-        // Normal range evaluation percentages
         val qrsInNormal = ((qrsList.count { it < 120f } * 100f) / qrsList.size).toInt()
         val prInNormal = ((prList.count { it in 120f..220f } * 100f) / prList.size).toInt()
         val qtInNormal = ((qtList.count { it < 450f } * 100f) / qtList.size).toInt()
@@ -183,14 +174,14 @@ object WaveAnalyzer {
                 meanValue = "${meanQrs.toInt()}",
                 percentInNormal = qrsInNormal,
                 isWarning = meanQrs >= 120f || qrsInNormal < 80,
-                description = "Ventricular depolarization duration. Prolonged QRS (>120ms) reflects bundle branch block, ventricular pacing, or ventricular ectopic origin."
+                description = "Ventricular depolarization duration. Prolonged QRS (>=120ms) reflects bundle branch block, ventricular pacing, or ventricular ectopic origin."
             ),
             WaveAnalysisItem(
                 name = "PR int.(ms)",
                 normalRange = "[120-220]ms",
                 meanValue = "${meanPr.toInt()}",
                 percentInNormal = prInNormal,
-                isWarning = meanPr < 120f || meanPr > 220f,
+                isWarning = meanPr < 110f || meanPr > 220f,
                 description = "Atrioventricular conduction time from atrial depolarization onset to ventricular depolarization onset."
             ),
             WaveAnalysisItem(
@@ -207,7 +198,7 @@ object WaveAnalyzer {
                 meanValue = "${meanSt.toInt()}",
                 percentInNormal = stInNormal,
                 isWarning = abs(meanSt) > 100f,
-                description = "ST segment deviation measured at J-point + 60ms. Elevation suggests transmural ischemia or pericarditis; depression reflects subendocardial ischemia."
+                description = "ST segment deviation measured at J-point + 60ms relative to PR isoelectric baseline."
             ),
             WaveAnalysisItem(
                 name = "ST80 (µV)",
@@ -215,7 +206,7 @@ object WaveAnalyzer {
                 meanValue = "${meanSt80.toInt()}",
                 percentInNormal = st80InNormal,
                 isWarning = abs(meanSt80) > 100f,
-                description = "ST level measured strictly at J-point + 80ms relative to PR isoelectric baseline for clinical ischemic evaluation."
+                description = "ST level measured strictly at J-point + 80ms relative to PR isoelectric baseline for ischemic evaluation."
             ),
             WaveAnalysisItem(
                 name = "R ampl(µV)",
@@ -223,7 +214,7 @@ object WaveAnalyzer {
                 meanValue = "${meanR.toInt()}",
                 percentInNormal = rInNormal,
                 isWarning = meanR >= 2000f,
-                description = "Peak voltage of the primary ventricular depolarization vector. High voltage may indicate left ventricular hypertrophy (LVH)."
+                description = "Peak voltage of the primary ventricular depolarization vector."
             ),
             WaveAnalysisItem(
                 name = "P wave(ms)",
@@ -231,11 +222,10 @@ object WaveAnalyzer {
                 meanValue = "${meanP.toInt()}",
                 percentInNormal = pInNormal,
                 isWarning = meanP >= 120f,
-                description = "Atrial depolarization duration. Prolongation indicates left or right atrial enlargement (P-mitrale / P-pulmonale)."
+                description = "Atrial depolarization duration."
             )
         )
 
-        // Compute average morphology waveform across beats
         val winLen = halfWin * 2
         val avgMorph = FloatArray(winLen)
         if (beatSnippets.isNotEmpty()) {
@@ -261,5 +251,11 @@ object WaveAnalyzer {
             averageMorphology = avgMorph,
             sampleBeats = beatSnippets
         )
+    }
+
+    private fun medianOf(vals: List<Float>): Float {
+        if (vals.isEmpty()) return 0f
+        val sorted = vals.sorted()
+        return sorted[sorted.size / 2]
     }
 }

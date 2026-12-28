@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,17 +21,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DirectionsRun
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MedicalServices
-import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -48,12 +49,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.HolterReportSummary
 import com.example.model.RhythmEvent
+import com.example.model.RhythmEventType
+import com.example.model.SignalQualityState
+import com.example.model.SignalQualityStatus
+import com.example.model.StSegmentPoint
+import com.example.ui.AnalysisSourceMode
 import com.example.ui.AppTab
+import com.example.ui.DetailedEcgViewState
+import com.example.ui.components.HeartRateTrendChart
+import com.example.ui.components.StSegmentChart
 import com.example.ui.theme.ClinicalBg
 import com.example.ui.theme.ClinicalBorder
 import com.example.ui.theme.ClinicalCardBg
@@ -61,7 +72,9 @@ import com.example.ui.theme.ClinicalSurface
 import com.example.ui.theme.ClinicalTextPrimary
 import com.example.ui.theme.ClinicalTextSecondary
 import com.example.ui.theme.MedicalBlue
+import com.example.ui.theme.MedicalGreen
 import com.example.ui.theme.MedicalNavy
+import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
 import com.example.ui.theme.SvebBlueBg
@@ -70,12 +83,6 @@ import com.example.ui.theme.TotalGrayBg
 import com.example.ui.theme.TotalGrayText
 import com.example.ui.theme.VebPinkBg
 import com.example.ui.theme.VebPinkText
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import com.example.model.RhythmEventType
-import com.example.ui.AnalysisSourceMode
-import com.example.ui.DetailedEcgViewState
-import com.example.ui.components.HeartRateTrendChart
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -89,8 +96,13 @@ fun PeriodicResearchView(
     sessionTimestamp: String,
     sessionDuration: String,
     rhythmEvents: List<RhythmEvent>,
+    capturedSnapshotCount: Int = 0,
+    holterReport: HolterReportSummary? = null,
     analysisSourceMode: AnalysisSourceMode = AnalysisSourceMode.CURRENT_SESSION,
     hrHistory: List<Pair<Long, Int>> = emptyList(),
+    stHistory: List<StSegmentPoint> = emptyList(),
+    stEvents: List<RhythmEvent> = emptyList(),
+    signalQuality: SignalQualityStatus = SignalQualityStatus(),
     detailViewState: DetailedEcgViewState = DetailedEcgViewState(),
     onNavigateTab: (AppTab) -> Unit,
     onSearchFromBeginning: () -> Unit,
@@ -141,6 +153,41 @@ fun PeriodicResearchView(
                     .testTag("chip_source_saved")
             )
         }
+
+        // Logical Clinical Sub-Navigation: Holter Report & Captured Snapshots
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = { onNavigateTab(AppTab.HOLTER_REPORT) },
+                colors = ButtonDefaults.buttonColors(containerColor = MedicalNavy),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("btn_open_holter_report")
+            ) {
+                Icon(Icons.Default.Assessment, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Holter Report", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+
+            OutlinedButton(
+                onClick = { onNavigateTab(AppTab.ARRHYTHMIA_SNAPSHOTS) },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalRed),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("btn_open_snapshots")
+            ) {
+                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Leads ($capturedSnapshotCount)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
         // Main Periodic Research Card
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -152,7 +199,6 @@ fun PeriodicResearchView(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Header chip
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -176,14 +222,14 @@ fun PeriodicResearchView(
                 }
 
                 Text(
-                    text = "SVEB (SupraVentricular) VEB (Ventricular)",
+                    text = "SVEB (PAC / Supraventricular) · VEB (PVC / Ventricular)",
                     fontSize = 12.sp,
                     color = ClinicalTextSecondary,
                     fontWeight = FontWeight.Medium
                 )
 
                 Text(
-                    text = "Last Analysed Period: $sessionTimestamp",
+                    text = "Analyzed Session: $sessionTimestamp",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = ClinicalTextPrimary
@@ -195,70 +241,62 @@ fun PeriodicResearchView(
                     color = ClinicalTextSecondary
                 )
 
-                // Current Period Stats: SVEB / VEB / Total
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StatPillBox(
-                        label = "SVEB",
-                        value = svebCount.toString(),
-                        bgColor = SvebBlueBg,
-                        textColor = SvebBlueText,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatPillBox(
-                        label = "VEB",
-                        value = vebCount.toString(),
-                        bgColor = VebPinkBg,
-                        textColor = VebPinkText,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatPillBox(
-                        label = "Total",
-                        value = totalExtrasystoles.toString(),
-                        bgColor = TotalGrayBg,
-                        textColor = TotalGrayText,
-                        modifier = Modifier.weight(1f)
-                    )
+                val qualityColor = when (signalQuality.state) {
+                    SignalQualityState.POOR_SKIN_CONTACT -> MedicalRed
+                    SignalQualityState.MOTION_ARTIFACT -> MedicalOrange
+                    SignalQualityState.GOOD_CONTACT -> MedicalGreen
+                    SignalQualityState.UNKNOWN -> ClinicalTextSecondary
                 }
-
-                // Total all periods header
                 Text(
-                    text = "Total all periods",
-                    fontSize = 12.sp,
+                    text = if (signalQuality.state == SignalQualityState.UNKNOWN) {
+                        "Lead Quality: Data unavailable"
+                    } else {
+                        String.format(
+                            Locale.US,
+                            "Lead Quality: %.0f%% Clean • %d Contact-Loss • %d Artifact",
+                            signalQuality.cleanSignalPercent,
+                            signalQuality.leadOffEpisodes,
+                            signalQuality.artifactEpisodes
+                        )
+                    },
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = ClinicalTextSecondary
+                    color = qualityColor
                 )
 
+                val hasAnalyzedData = sessionTimestamp != "N/A" ||
+                    totalExtrasystoles > 0 ||
+                    (holterReport?.totalBeats ?: 0) > 0 ||
+                    rhythmEvents.isNotEmpty() ||
+                    hrHistory.isNotEmpty()
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     StatPillBox(
-                        label = "SVEB tot.",
-                        value = svebCount.toString(),
+                        label = "SVEB (PAC)",
+                        value = if (hasAnalyzedData) svebCount.toString() else "-",
                         bgColor = SvebBlueBg,
                         textColor = SvebBlueText,
                         modifier = Modifier.weight(1f)
                     )
                     StatPillBox(
-                        label = "VEB tot.",
-                        value = vebCount.toString(),
+                        label = "VEB (PVC)",
+                        value = if (hasAnalyzedData) vebCount.toString() else "-",
                         bgColor = VebPinkBg,
                         textColor = VebPinkText,
                         modifier = Modifier.weight(1f)
                     )
                     StatPillBox(
                         label = "Total",
-                        value = totalExtrasystoles.toString(),
+                        value = if (hasAnalyzedData) totalExtrasystoles.toString() else "-",
                         bgColor = TotalGrayBg,
                         textColor = TotalGrayText,
                         modifier = Modifier.weight(1f)
                     )
                 }
 
-                // Extrapolation banner
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -278,25 +316,25 @@ fun PeriodicResearchView(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Extrapolation. Total number per day:",
+                            text = "Extrapolated 24h Burden:",
                             fontSize = 12.sp,
                             color = ClinicalTextSecondary
                         )
                     }
+                    val hasSufficientForExtrap = hasAnalyzedData && (holterReport?.durationSeconds ?: 0L) >= 60L
                     Text(
-                        text = extrapolationPerDay.toString(),
-                        fontSize = 15.sp,
+                        text = if (hasSufficientForExtrap) "$extrapolationPerDay / 24h" else "Data unavailable",
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = SvebBlueText
                     )
                 }
 
-                // Quick jump to Detailed Full-Length ECG Strip
                 Button(
                     onClick = { onNavigateTab(AppTab.ECG_STRIP) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
+                        .height(48.dp)
                         .testTag("btn_inspect_full_strip"),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal)
@@ -323,7 +361,7 @@ fun PeriodicResearchView(
             }
         }
 
-        // Heart Rate Trend Chart on Main Page with Min, Avg & Max HR values
+        // Heart Rate Trend Chart
         HeartRateTrendChart(
             hrPoints = hrHistory,
             sessionStartTimeMs = detailViewState.sessionStartTimeMs,
@@ -336,7 +374,13 @@ fun PeriodicResearchView(
             modifier = Modifier.testTag("main_hr_trend_chart")
         )
 
-        // Action Buttons: Wave analysis, HRV, Physical Activity & Diagnostic report
+        // Dedicated ST-Segment Trend Chart (strictly separated from arrhythmia metrics)
+        StSegmentChart(
+            stPoints = stHistory,
+            stEvents = stEvents
+        )
+
+        // Sub-Feature Navigation Buttons: Wave analysis, HRV, Physical Activity & Diagnostic report
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -349,7 +393,7 @@ fun PeriodicResearchView(
                     onClick = { onNavigateTab(AppTab.WAVES) },
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp)
+                        .height(54.dp)
                         .testTag("btn_wave_analysis"),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalTeal)
@@ -362,7 +406,7 @@ fun PeriodicResearchView(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Waves (detailed)",
+                            text = "Waves",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -373,7 +417,7 @@ fun PeriodicResearchView(
                     onClick = { onNavigateTab(AppTab.HRV) },
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp)
+                        .height(54.dp)
                         .testTag("btn_hrv_analysis"),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalTeal)
@@ -397,7 +441,7 @@ fun PeriodicResearchView(
                     onClick = { onNavigateTab(AppTab.ACTIVITY) },
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp)
+                        .height(54.dp)
                         .testTag("btn_activity_analysis"),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalTeal)
@@ -422,7 +466,7 @@ fun PeriodicResearchView(
                 onClick = { showDiagnosisCard = !showDiagnosisCard },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(48.dp)
                     .testTag("btn_diagnostic"),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.outlinedButtonColors(
@@ -440,7 +484,7 @@ fun PeriodicResearchView(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (showDiagnosisCard) "Hide Diagnostic Report" else "Show Diagnostic Report",
+                        text = if (showDiagnosisCard) "Hide Real Clinical Findings" else "Show Real Clinical Findings",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -448,7 +492,7 @@ fun PeriodicResearchView(
             }
         }
 
-        // Detected Arrhythmias & Rhythm Events Card (AFib, VTach, Couplets, Pauses, etc.)
+        // Detected Arrhythmias & Rhythm Events Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -459,9 +503,7 @@ fun PeriodicResearchView(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.MedicalServices,
                         contentDescription = null,
@@ -477,9 +519,11 @@ fun PeriodicResearchView(
                     )
                 }
 
-                // Arrhythmia Filter Chips (Toggling each hides/shows that type)
+                val arrhythmiaTypes = remember { RhythmEventType.entries.filter { it.isArrhythmia } }
+                val arrhythmiaEvents = remember(rhythmEvents) { rhythmEvents.filter { it.type.isArrhythmia } }
+
                 var selectedTypes by remember {
-                    mutableStateOf(RhythmEventType.entries.toSet())
+                    mutableStateOf(arrhythmiaTypes.toSet())
                 }
 
                 Row(
@@ -488,7 +532,7 @@ fun PeriodicResearchView(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    RhythmEventType.entries.forEach { type ->
+                    arrhythmiaTypes.forEach { type ->
                         val isSel = selectedTypes.contains(type)
                         FilterChip(
                             selected = isSel,
@@ -505,18 +549,18 @@ fun PeriodicResearchView(
                     }
                 }
 
-                val filteredEvents = rhythmEvents.filter { selectedTypes.contains(it.type) }
+                val filteredEvents = arrhythmiaEvents.filter { selectedTypes.contains(it.type) }
 
                 if (filteredEvents.isEmpty()) {
                     Text(
-                        text = if (rhythmEvents.isEmpty()) "No arrhythmias detected in this session." else "No events match the selected arrhythmia filters.",
+                        text = if (arrhythmiaEvents.isEmpty()) "No arrhythmias detected in this session." else "No events match the selected arrhythmia filters.",
                         fontSize = 12.sp,
                         color = ClinicalTextSecondary,
                         lineHeight = 17.sp
                     )
                 } else {
                     val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-                    filteredEvents.forEach { event ->
+                    filteredEvents.take(25).forEach { event ->
                         val startStr = timeFmt.format(Date(event.startTimestampMs))
                         val endStr = timeFmt.format(Date(event.endTimestampMs))
                         Card(
@@ -566,12 +610,12 @@ fun PeriodicResearchView(
                                     )
                                     OutlinedButton(
                                         onClick = { onJumpToSnippet(event.startTimestampMs) },
-                                        modifier = Modifier.height(32.dp),
+                                        modifier = Modifier.height(40.dp),
                                         shape = RoundedCornerShape(8.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalTeal)
                                     ) {
                                         Text(
-                                            text = "Jump to snippet",
+                                            text = "Jump to Strip",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -593,14 +637,13 @@ fun PeriodicResearchView(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "Evolution of extrasystoles over time",
+                    text = "Evolution of ectopy over time",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = ClinicalTextPrimary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Chart Canvas
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -610,12 +653,12 @@ fun PeriodicResearchView(
                         .border(1.dp, ClinicalBorder, RoundedCornerShape(8.dp))
                         .padding(8.dp)
                 ) {
-                    EvolutionExtrasystolesChart(rhythmEvents = rhythmEvents)
+                    EvolutionExtrasystolesChart(rhythmEvents = rhythmEvents.filter { it.type.isArrhythmia })
                 }
             }
         }
 
-        // Medical Diagnosis Clinical Card
+        // 100% Real Clinical Findings Card (replaces hardcoded diagnostic statement)
         if (showDiagnosisCard) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -625,11 +668,9 @@ fun PeriodicResearchView(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Default.MedicalServices,
                             contentDescription = null,
@@ -638,34 +679,31 @@ fun PeriodicResearchView(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Medical diagnosis & Electrophysiology Review",
+                            text = "Electrophysiology Summary (Real Telemetry)",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = ClinicalTextPrimary
                         )
                     }
 
-                    Text(
-                        text = "A very high number of ventricular extrasystoles have been identified in this recording (compared to the recording duration). However, it is best to record at least 24 hours, as the number of extrasystoles can vary considerably during the day and night.",
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        color = ClinicalTextPrimary
-                    )
-
-                    val coupletCount = rhythmEvents.count { it.type == RhythmEventType.VEB_COUPLET }
-                    Text(
-                        text = "Recorded Ectopy Breakdown: Ventricular (VEB: $vebCount) vs Supraventricular (SVEB: $svebCount). Total Ectopic Beats: $totalExtrasystoles.",
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        color = ClinicalTextPrimary
-                    )
-
-                    Text(
-                        text = "• Clinical Summary: $coupletCount VEB Couplet(s) detected during this session. Total extrapolated daily burden: $extrapolationPerDay ectopies/24h.",
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = ClinicalTextSecondary
-                    )
+                    val findings = holterReport?.clinicalFindings
+                    if (findings.isNullOrEmpty()) {
+                        Text(
+                            text = "No ECG beats analyzed yet. Stream Live ECG from your Polar H10 or open a saved recording to compute real rhythm findings.",
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            color = ClinicalTextSecondary
+                        )
+                    } else {
+                        findings.forEach { finding ->
+                            Text(
+                                text = "• $finding",
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = ClinicalTextPrimary
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -708,52 +746,98 @@ private fun EvolutionExtrasystolesChart(rhythmEvents: List<RhythmEvent>) {
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val paddingLeft = 32f
-        val paddingBottom = 20f
+        val paddingLeft = 36f
+        val paddingBottom = 22f
+        val paddingTop = 10f
+        val plotH = (h - paddingBottom - paddingTop).coerceAtLeast(1f)
+        val plotW = (w - paddingLeft).coerceAtLeast(1f)
 
         val gridYSteps = 4
+        val labelPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(96, 112, 128)
+            textSize = 20f
+            isAntiAlias = true
+        }
+        val maxCount = rhythmEvents.size.coerceAtLeast(0)
+
         for (i in 0..gridYSteps) {
-            val y = (h - paddingBottom) * (i.toFloat() / gridYSteps)
+            val y = paddingTop + plotH * (i.toFloat() / gridYSteps)
             drawLine(
                 color = Color(0xFFE2E8F0),
                 start = Offset(paddingLeft, y),
                 end = Offset(w, y),
                 strokeWidth = 1f
             )
+            if (maxCount > 0) {
+                val tickVal = ((gridYSteps - i) * maxCount) / gridYSteps
+                drawContext.canvas.nativeCanvas.drawText(
+                    "$tickVal",
+                    4f,
+                    y + 7f,
+                    labelPaint
+                )
+            }
         }
 
-        val path = Path()
-        if (rhythmEvents.size >= 2) {
+        if (rhythmEvents.isEmpty()) {
+            val emptyPaint = android.graphics.Paint().apply {
+                color = android.graphics.Color.rgb(96, 112, 128)
+                textSize = 24f
+                isAntiAlias = true
+            }
+            drawContext.canvas.nativeCanvas.drawText(
+                "Data unavailable — no ectopy events recorded",
+                paddingLeft + 8f,
+                paddingTop + plotH * 0.5f,
+                emptyPaint
+            )
+        } else if (rhythmEvents.size == 1) {
+            val cx = paddingLeft + plotW * 0.5f
+            val cy = paddingTop
+            drawCircle(color = MedicalTeal, radius = 6f, center = Offset(cx, cy))
+            val tf = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+            drawContext.canvas.nativeCanvas.drawText(
+                tf.format(Date(rhythmEvents.first().startTimestampMs)),
+                paddingLeft,
+                h - 4f,
+                labelPaint
+            )
+        } else {
             val sortedEvents = rhythmEvents.sortedBy { it.startTimestampMs }
             val startMs = sortedEvents.first().startTimestampMs
             val endMs = sortedEvents.last().startTimestampMs
             val spanMs = (endMs - startMs).coerceAtLeast(1000L).toFloat()
 
-            var started = false
+            // True cumulative step chart of real recorded events against real timestamps
+            val path = Path()
+            val firstY = paddingTop + plotH
+            path.moveTo(paddingLeft, firstY)
+
+            var prevY = firstY
             sortedEvents.forEachIndexed { idx, ev ->
-                val fracX = (ev.startTimestampMs - startMs).toFloat() / spanMs
-                val x = paddingLeft + fracX * (w - paddingLeft)
-                val normY = (idx.toFloat() / (sortedEvents.size - 1).toFloat()).coerceIn(0.1f, 0.9f)
-                val y = (h - paddingBottom) - normY * (h - paddingBottom - 10f)
-
-                if (!started) {
-                    path.moveTo(x, y)
-                    started = true
-                } else {
-                    path.lineTo(x, y)
-                }
+                val fracX = ((ev.startTimestampMs - startMs).toFloat() / spanMs).coerceIn(0f, 1f)
+                val x = paddingLeft + fracX * plotW
+                val cumulativeCount = idx + 1
+                val fracY = (cumulativeCount.toFloat() / maxCount.toFloat()).coerceIn(0f, 1f)
+                val y = paddingTop + plotH * (1f - fracY)
+                path.lineTo(x, prevY)
+                path.lineTo(x, y)
+                prevY = y
             }
-        } else {
-            // Flat baseline if no events
-            val y = (h - paddingBottom) * 0.9f
-            path.moveTo(paddingLeft, y)
-            path.lineTo(w, y)
-        }
+            path.lineTo(w, prevY)
 
-        drawPath(
-            path = path,
-            color = MedicalTeal,
-            style = Stroke(width = 2.5f)
-        )
+            drawPath(
+                path = path,
+                color = MedicalTeal,
+                style = Stroke(width = 2.5f)
+            )
+
+            val tf = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+            val startText = tf.format(Date(startMs))
+            val endText = tf.format(Date(endMs))
+            drawContext.canvas.nativeCanvas.drawText(startText, paddingLeft, h - 4f, labelPaint)
+            val endW = labelPaint.measureText(endText)
+            drawContext.canvas.nativeCanvas.drawText(endText, (w - endW).coerceAtLeast(paddingLeft + 60f), h - 4f, labelPaint)
+        }
     }
 }

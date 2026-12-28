@@ -27,6 +27,7 @@ import com.example.model.ArrhythmiaSnapshot
 import com.example.model.EcgSample
 import com.example.model.RhythmEvent
 import com.example.model.RhythmEventType
+import com.example.model.SignalQualityState
 import com.example.model.SignalQualityStatus
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -40,11 +41,69 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+
+enum class WakeLockAction {
+    NONE,
+    ACQUIRE,
+    RENEW,
+    RELEASE
+}
+
+/**
+ * Pure-Kotlin state tracker for 12 h PARTIAL_WAKE_LOCK leasing across 24-48 h recordings.
+ * Renews proactively every 6 h (or immediately if the system reports the lock dropped)
+ * and releases deterministically on Stop.
+ */
+class WakeLockRenewalTracker(
+    val leaseDurationMs: Long = LEASE_DURATION_MS,
+    val renewIntervalMs: Long = RENEW_INTERVAL_MS
+) {
+    var isActive: Boolean = false
+        private set
+    var lastAcquireMs: Long = 0L
+        private set
+    var renewCount: Int = 0
+        private set
+    var releaseCount: Int = 0
+        private set
+
+    fun evaluate(shouldHold: Boolean, nowMs: Long, isSystemLockHeld: Boolean): WakeLockAction {
+        return if (shouldHold) {
+            if (!isActive || !isSystemLockHeld) {
+                isActive = true
+                lastAcquireMs = nowMs
+                WakeLockAction.ACQUIRE
+            } else if ((nowMs - lastAcquireMs) >= renewIntervalMs) {
+                lastAcquireMs = nowMs
+                renewCount++
+                WakeLockAction.RENEW
+            } else {
+                WakeLockAction.NONE
+            }
+        } else {
+            if (isActive || isSystemLockHeld) {
+                isActive = false
+                lastAcquireMs = 0L
+                releaseCount++
+                WakeLockAction.RELEASE
+            } else {
+                WakeLockAction.NONE
+            }
+        }
+    }
+
+    companion object {
+        const val LEASE_DURATION_MS = 12L * 60L * 60L * 1000L
+        const val RENEW_INTERVAL_MS = 6L * 60L * 60L * 1000L
+        const val CHECK_INTERVAL_MS = 5L * 60L * 1000L
+    }
+}
 
 data class HolterTelemetry(
     val isStreaming: Boolean = false,
@@ -72,6 +131,9 @@ class PolarH10BleService : Service() {
     }
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob() + exceptionHandler)
     private var wakeLock: PowerManager.WakeLock? = null
+    private var recordingWakeLock: PowerManager.WakeLock? = null
+    private val recordingWakeLockTracker = WakeLockRenewalTracker()
+    private var wakeLockRenewalJob: Job? = null
     private var isForeground = false
     private var startupRecoveryChecked = false
 
@@ -87,12 +149,17 @@ class PolarH10BleService : Service() {
     private var lastQualityCheckTimeMs = 0L
     private var lastWakeLockRefreshMs = 0L
 
+    private val healthAlertTracker = HealthAlertTracker()
+    private var everConnectedThisSession = false
+    private var healthAlertJob: Job? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         currentService = this
         createNotificationChannel()
+        DeviceHealthAlertManager.ensureAlertChannel(this)
 
         val db = AppDatabase.getDatabase(applicationContext)
         repository = EcgRepository.from(db)
@@ -145,7 +212,12 @@ class PolarH10BleService : Service() {
                     nativeState is BleConnectionState.Error -> nativeState
                     else -> BleConnectionState.Disconnected
                 }
-            }.distinctUntilChanged().collect { _connectionState.value = it }
+            }.distinctUntilChanged().collect { state ->
+                if (state is BleConnectionState.Connected) {
+                    everConnectedThisSession = true
+                }
+                _connectionState.value = state
+            }
         }
         scope.launch {
             combine(polarSdkWrapper.batteryLevel, bleManager.batteryLevel) { b1, b2 ->
@@ -214,12 +286,14 @@ class PolarH10BleService : Service() {
                 )
             }.distinctUntilChanged().collect { t ->
                 _telemetry.value = t
-                updateWakeLock(t.requiresWakeLock)
+                updateWakeLock(t.isStreaming)
+                updateRecordingWakeLock(t.isRecording)
                 renderNotification()
             }
         }
 
         startLiveArrhythmiaMonitor()
+        startHealthAlertWatchdog()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -308,11 +382,15 @@ class PolarH10BleService : Service() {
     }
 
     private fun disconnectInternal() {
+        everConnectedThisSession = false
+        DeviceHealthAlertManager.clearAlert(this, HealthAlertType.SENSOR_DISCONNECTED)
+        DeviceHealthAlertManager.clearAlert(this, HealthAlertType.POOR_SKIN_CONTACT)
         polarSdkWrapper.disconnect()
         bleManager.disconnect()
     }
 
     private fun startRecordingInternal() {
+        updateRecordingWakeLock(true)
         scope.launch(Dispatchers.IO) {
             recorder.startRecording()
         }
@@ -320,7 +398,11 @@ class PolarH10BleService : Service() {
 
     private fun stopRecordingInternal() {
         scope.launch(Dispatchers.IO) {
-            recorder.stopRecording(bleContactDetected = _skinContactStatus.value)
+            try {
+                recorder.stopRecording(bleContactDetected = _skinContactStatus.value)
+            } finally {
+                updateRecordingWakeLock(false)
+            }
         }
     }
 
@@ -379,12 +461,14 @@ class PolarH10BleService : Service() {
                         val liveStart = liveSamples.first().timestampMs
                         val livePeaks = QrsDetector.detectRPeaks(liveSignal, fs)
                         if (livePeaks.size >= 2) {
+                            val liveTs = LongArray(liveSamples.size) { liveSamples[it].timestampMs }
                             val liveClass = BeatClassifier.classify(
                                 peaks = livePeaks,
                                 signal = liveSignal,
                                 fs = fs,
                                 startTimestampMs = liveStart,
-                                bleContactDetected = _skinContactStatus.value
+                                bleContactDetected = _skinContactStatus.value,
+                                sampleTimestampsMs = liveTs
                             )
                             val arrhythmiaOnlyEvents = liveClass.events.filter { it.type.isArrhythmia }
                             val newSnapshots = BeatClassifier.extractLeadSnapshots(
@@ -393,7 +477,8 @@ class PolarH10BleService : Service() {
                                 signal = liveSignal,
                                 fs = fs,
                                 startTimestampMs = liveStart,
-                                windowDurationSeconds = 6.0f
+                                windowDurationSeconds = 6.0f,
+                                sampleTimestampsMs = liveTs
                             )
                             accumulateLiveCaptures(arrhythmiaOnlyEvents, newSnapshots)
                             if (!recorder.isRecording.value) {
@@ -403,6 +488,83 @@ class PolarH10BleService : Service() {
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Live arrhythmia monitor error handled safely: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /**
+     * Evaluates sensor disconnect (>30 s), sustained poor skin contact (>=30 s),
+     * low Polar H10 battery, and low phone storage every 5 s. Alerts fire on the
+     * high-priority vibrating channel strictly once per cooldown window.
+     */
+    private fun startHealthAlertWatchdog() {
+        healthAlertJob?.cancel()
+        healthAlertJob = scope.launch {
+            while (isActive) {
+                delay(5_000L)
+                try {
+                    val now = System.currentTimeMillis()
+                    val isConnected = _connectionState.value is BleConnectionState.Connected
+                    val monitorDisconnect = recorder.isRecording.value || everConnectedThisSession
+
+                    val shouldAlertDisconnect = healthAlertTracker.evaluateDisconnect(
+                        monitorDisconnect = monitorDisconnect,
+                        isConnected = isConnected,
+                        nowMs = now
+                    )
+                    if (shouldAlertDisconnect) {
+                        val downSec = ((now - healthAlertTracker.disconnectedSinceMs) / 1000L).coerceAtLeast(30L)
+                        DeviceHealthAlertManager.postAlert(
+                            applicationContext,
+                            HealthAlertType.SENSOR_DISCONNECTED,
+                            "No Polar H10 connection for ${downSec}s. Check chest strap and Bluetooth."
+                        )
+                    } else if (isConnected || !monitorDisconnect) {
+                        DeviceHealthAlertManager.clearAlert(applicationContext, HealthAlertType.SENSOR_DISCONNECTED)
+                    }
+
+                    val hasPoorContact = _skinContactStatus.value == false ||
+                        _signalQuality.value.state == SignalQualityState.POOR_SKIN_CONTACT
+                    val shouldAlertContact = healthAlertTracker.evaluatePoorContact(
+                        isConnected = isConnected,
+                        hasPoorContact = hasPoorContact,
+                        nowMs = now
+                    )
+                    if (shouldAlertContact) {
+                        DeviceHealthAlertManager.postAlert(
+                            applicationContext,
+                            HealthAlertType.POOR_SKIN_CONTACT,
+                            "Sustained poor chest strap contact detected. Moisten electrodes and adjust strap."
+                        )
+                    } else if (!isConnected || !hasPoorContact) {
+                        DeviceHealthAlertManager.clearAlert(applicationContext, HealthAlertType.POOR_SKIN_CONTACT)
+                    }
+
+                    val batteryPct = _batteryLevel.value
+                    if (healthAlertTracker.evaluateSensorBattery(isConnected, batteryPct, now)) {
+                        DeviceHealthAlertManager.postAlert(
+                            applicationContext,
+                            HealthAlertType.LOW_SENSOR_BATTERY,
+                            "Polar H10 battery is at $batteryPct%. Replace CR2025 battery soon to avoid recording loss."
+                        )
+                    } else if (batteryPct >= HealthAlertTracker.BATTERY_RECOVER_THRESHOLD_PERCENT) {
+                        DeviceHealthAlertManager.clearAlert(applicationContext, HealthAlertType.LOW_SENSOR_BATTERY)
+                    }
+
+                    val availBytes = DeviceHealthAlertManager.getAvailableStorageBytes(applicationContext)
+                    if (healthAlertTracker.evaluatePhoneStorage(availBytes, now)) {
+                        val availMb = availBytes / (1024L * 1024L)
+                        DeviceHealthAlertManager.postAlert(
+                            applicationContext,
+                            HealthAlertType.LOW_PHONE_STORAGE,
+                            "Only $availMb MB of free phone storage remaining. Free space to keep Holter recording safe."
+                        )
+                    } else if (availBytes >= HealthAlertTracker.STORAGE_RECOVER_THRESHOLD_BYTES) {
+                        DeviceHealthAlertManager.clearAlert(applicationContext, HealthAlertType.LOW_PHONE_STORAGE)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Health alert watchdog tick failed safely: ${e.message}")
                 }
             }
         }
@@ -526,14 +688,14 @@ class PolarH10BleService : Service() {
         try {
             val now = System.currentTimeMillis()
             if (needed) {
-                if (wakeLock == null || now - lastWakeLockRefreshMs > 6 * 60 * 60 * 1000L) {
+                if (wakeLock == null || wakeLock?.isHeld != true || now - lastWakeLockRefreshMs > WakeLockRenewalTracker.RENEW_INTERVAL_MS) {
                     val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
                     if (wakeLock == null) {
-                        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PolarEcg:H10HolterWakeLock").apply {
+                        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PolarEcg:H10StreamWakeLock").apply {
                             setReferenceCounted(false)
                         }
                     }
-                    wakeLock?.acquire(12 * 60 * 60 * 1000L)
+                    wakeLock?.acquire(WakeLockRenewalTracker.LEASE_DURATION_MS)
                     lastWakeLockRefreshMs = now
                 }
             } else if (wakeLock != null) {
@@ -545,6 +707,57 @@ class PolarH10BleService : Service() {
             }
         } catch (e: Exception) {
             Log.w(TAG, "WakeLock operation failed safely: ${e.message}")
+        }
+    }
+
+    /**
+     * Manages the dedicated recording wake lock with a periodic 5-minute watchdog loop
+     * that renews the 12 h lease every 6 h so 24-48 h recordings never lose CPU wakefulness,
+     * and releases the lock immediately on Stop or service teardown.
+     */
+    private fun updateRecordingWakeLock(recording: Boolean) {
+        try {
+            val now = System.currentTimeMillis()
+            val held = recordingWakeLock?.isHeld == true
+            val action = recordingWakeLockTracker.evaluate(recording, now, held)
+            when (action) {
+                WakeLockAction.ACQUIRE, WakeLockAction.RENEW -> {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                    if (recordingWakeLock == null) {
+                        recordingWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PolarEcg:H10HolterWakeLock").apply {
+                            setReferenceCounted(false)
+                        }
+                    }
+                    recordingWakeLock?.acquire(WakeLockRenewalTracker.LEASE_DURATION_MS)
+                    Log.i(TAG, "Recording WakeLock ${action.name} (renewCount=${recordingWakeLockTracker.renewCount})")
+                }
+                WakeLockAction.RELEASE -> {
+                    if (recordingWakeLock?.isHeld == true) {
+                        recordingWakeLock?.release()
+                    }
+                    recordingWakeLock = null
+                    Log.i(TAG, "Recording WakeLock RELEASED")
+                }
+                WakeLockAction.NONE -> Unit
+            }
+
+            if (recording) {
+                if (wakeLockRenewalJob?.isActive != true) {
+                    wakeLockRenewalJob = scope.launch {
+                        while (isActive && recorder.isRecording.value) {
+                            delay(WakeLockRenewalTracker.CHECK_INTERVAL_MS)
+                            if (recorder.isRecording.value) {
+                                updateRecordingWakeLock(true)
+                            }
+                        }
+                    }
+                }
+            } else {
+                wakeLockRenewalJob?.cancel()
+                wakeLockRenewalJob = null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Recording WakeLock operation failed safely: ${e.message}")
         }
     }
 
@@ -626,10 +839,15 @@ class PolarH10BleService : Service() {
         if (::bleManager.isInitialized) {
             bleManager.cleanup()
         }
+        healthAlertJob?.cancel()
+        healthAlertJob = null
+        wakeLockRenewalJob?.cancel()
+        wakeLockRenewalJob = null
         try {
             scope.cancel()
         } catch (_: Exception) {
         }
+        updateRecordingWakeLock(false)
         updateWakeLock(false)
         if (currentService === this) {
             currentService = null

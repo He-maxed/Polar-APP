@@ -16,8 +16,11 @@ import com.example.ble.PolarH10BleService
 import com.example.data.AppDatabase
 import com.example.data.DetectionLogEntity
 import com.example.data.EcgRepository
+import com.example.data.GapRecordEntity
+import com.example.data.HolterChunkCodec
 import com.example.data.HolterDataExporter
 import com.example.data.RecordingSessionEntity
+import com.example.data.SymptomEntryEntity
 import com.example.dsp.ActivityProcessor
 import com.example.dsp.BeatClassifier
 import com.example.dsp.HolterReportBuilder
@@ -29,6 +32,7 @@ import com.example.model.BeatAnnotation
 import com.example.model.BeatType
 import com.example.model.EcgSample
 import com.example.model.HolterReportSummary
+import com.example.model.HourlyHolterStat
 import com.example.model.HrLogSample
 import com.example.model.HrvResult
 import com.example.model.PhysicalActivityData
@@ -36,6 +40,8 @@ import com.example.model.RhythmEvent
 import com.example.model.RhythmEventType
 import com.example.model.SignalQualityStatus
 import com.example.model.StSegmentPoint
+import com.example.model.SymptomEntry
+import com.example.model.TimeGap
 import com.example.model.WaveAnalysisResult
 import com.example.report.HolterPdfExporter
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -63,8 +69,8 @@ enum class AnalysisSourceMode(val label: String) {
 }
 
 enum class AppTab(val title: String) {
-    LIVE_OSCILLOSCOPE("Live ECG"),
-    PERIODIC("Analysis"),
+    LIVE_OSCILLOSCOPE("Monitor"),
+    PERIODIC("Review"),
     ECG_STRIP("Strip Review"),
     HOLTER_REPORT("Holter Report"),
     ARRHYTHMIA_SNAPSHOTS("Snapshots"),
@@ -164,6 +170,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val windowSignal = MutableStateFlow(FloatArray(0))
     val windowAnnotations = MutableStateFlow<List<BeatAnnotation>>(emptyList())
     val windowTimestamps = MutableStateFlow(LongArray(0))
+    val windowGaps = MutableStateFlow<List<GapRecordEntity>>(emptyList())
 
     // Bounded <= 60 s preview signal for fallbacks (never full 24-48 h session!)
     val fullSignalRaw = MutableStateFlow(FloatArray(0))
@@ -176,6 +183,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _holterReport = MutableStateFlow<HolterReportSummary?>(null)
     val holterReport: StateFlow<HolterReportSummary?> = _holterReport.asStateFlow()
+
+    private val _symptoms = MutableStateFlow<List<SymptomEntry>>(emptyList())
+    val symptoms: StateFlow<List<SymptomEntry>> = _symptoms.asStateFlow()
+
+    private val _lastMarkedSymptom = MutableStateFlow<SymptomEntry?>(null)
+    val lastMarkedSymptom: StateFlow<SymptomEntry?> = _lastMarkedSymptom.asStateFlow()
 
     private val _pdfExportStatus = MutableStateFlow<String?>(null)
     val pdfExportStatus: StateFlow<String?> = _pdfExportStatus.asStateFlow()
@@ -253,6 +266,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // Reload persisted symptoms whenever active recording session changes
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            PolarH10BleService.activeSessionId.collect { sid ->
+                if (analysisSourceMode.value == AnalysisSourceMode.CURRENT_SESSION) {
+                    loadSymptomsForSession(sid ?: "live_unrecorded")
+                }
+            }
+        }
+
         startCurrentSessionRefreshLoop()
     }
 
@@ -272,8 +294,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val fs = 130f
                     val sig = FloatArray(liveSamples.size) { liveSamples[it].filteredMv }
                     val raw = FloatArray(liveSamples.size) { liveSamples[it].microvolts / 1000f }
-                    val startMs = liveSamples.first().timestampMs
-                    val endMs = liveSamples.last().timestampMs
+                    val sampleTs = LongArray(liveSamples.size) { liveSamples[it].timestampMs }
+                    val startMs = sampleTs.first()
+                    val endMs = sampleTs.last()
 
                     val peaks = QrsDetector.detectRPeaks(sig, fs)
                     if (peaks.size < 2) continue
@@ -283,7 +306,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         signal = sig,
                         fs = fs,
                         startTimestampMs = startMs,
-                        bleContactDetected = bleSkinContactStatus.value
+                        bleContactDetected = bleSkinContactStatus.value,
+                        sampleTimestampsMs = sampleTs
                     )
                     val waveRes = WaveAnalyzer.analyze(sig, peaks, fs)
                     val rrArray = cls.annotations.map { it.rrIntervalMs }.toFloatArray()
@@ -316,10 +340,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         PolarH10BleService.liveStreamStartMs.value
                     } else startMs
 
+                    val spanSec = ((endMs - effectiveStart) / 1000L).coerceAtLeast(1L)
                     val durSec = if (isRecording.value) {
-                        recordingDurationSeconds.value.coerceAtLeast((sig.size / fs).toLong())
+                        recordingDurationSeconds.value.coerceAtLeast(spanSec)
                     } else {
-                        ((endMs - effectiveStart) / 1000L).coerceAtLeast((sig.size / fs).toLong())
+                        spanSec
                     }
 
                     fullSignalRaw.value = raw
@@ -363,7 +388,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         fullSignal = sig,
                         stEvents = cls.stEvents,
                         stHistory = cls.stHistory,
-                        signalQuality = cls.signalQuality
+                        signalQuality = cls.signalQuality,
+                        symptoms = _symptoms.value
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "Current session analysis refresh handled safely: ${e.message}")
@@ -514,6 +540,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         analysisSourceMode.value = mode
         if (mode == AnalysisSourceMode.CURRENT_SESSION) {
             loadedSavedSession = null
+            viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+                loadSymptomsForSession(PolarH10BleService.activeSessionId.value ?: "live_unrecorded")
+            }
             analyzeFromBeginning(navigateToStrip = false)
         }
     }
@@ -538,12 +567,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val previewSamples = ecgRepository.getLatestEcgSamples(session.sessionId, HolterSessionRecorder.MAX_LIVE_ECG_SAMPLES)
             val previewCorrected = FloatArray(previewSamples.size) { previewSamples[it].filteredMv }
             val previewRaw = FloatArray(previewSamples.size) { previewSamples[it].microvolts / 1000f }
-            val previewStartMs = previewSamples.firstOrNull()?.timestampMs ?: startMs
+            val previewTs = LongArray(previewSamples.size) { previewSamples[it].timestampMs }
+            val previewStartMs = previewTs.firstOrNull() ?: startMs
+            val previewEndMs = previewTs.lastOrNull() ?: endMs
 
             fullSignalCorrected.value = previewCorrected
             fullSignalRaw.value = previewRaw
 
-            val logs = ecgRepository.getDetectionLogsList(session.sessionId)
+            // Paged logs (bounded page) + FULL-SESSION SQL aggregates (covers hour 0..N, not just last 60 min)
+            val logs = ecgRepository.getDetectionLogsPage(session.sessionId, limit = 500, offset = 0)
             val logEvents = logs.mapNotNull { log ->
                 val type = RhythmEventType.entries.firstOrNull { it.name == log.eventType } ?: return@mapNotNull null
                 RhythmEvent(
@@ -558,32 +590,154 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
+            val loadedSymptoms = loadSymptomsForSession(session.sessionId)
+
+            val totalGapMs = ecgRepository.getTotalGapDurationMs(session.sessionId).coerceAtLeast(session.totalGapDurationMs)
+            val totalGapCount = ecgRepository.getGapCount(session.sessionId).coerceAtLeast(session.gapCount)
+            val recordedSec = session.recordedDurationSeconds.takeIf { it > 0L }
+                ?: ((endMs - startMs) / 1000L).coerceAtLeast(session.durationSeconds)
+            val analyzableSec = session.analyzableDurationSeconds.takeIf { it > 0L }
+                ?: (recordedSec - (totalGapMs / 1000L)).coerceAtLeast(0L)
+
+            val beatCounts = ecgRepository.getBeatCountsByType(session.sessionId)
+            val totalCleanBeats = ecgRepository.getTotalCleanBeatCount(session.sessionId)
+            val eventCounts = ecgRepository.getEventCountsByType(session.sessionId)
+            val hrStats = ecgRepository.getSessionHrStats(session.sessionId)
+            val minHrBeat = ecgRepository.getMinHrBeat(session.sessionId)
+            val maxHrBeat = ecgRepository.getMaxHrBeat(session.sessionId)
+            val longestRrMs = ecgRepository.getLongestRrMs(session.sessionId)
+
+            val hourlyStats = if (totalCleanBeats > 0 || eventCounts.isNotEmpty()) {
+                val bucketMs = when {
+                    recordedSec >= 7200L -> 3600_000L
+                    recordedSec >= 1200L -> 600_000L
+                    recordedSec >= 120L -> 60_000L
+                    else -> (endMs - startMs).coerceAtLeast(1000L)
+                }
+                val beatBuckets = ecgRepository.getHourlyBeatBuckets(session.sessionId, startMs, bucketMs)
+                    .associateBy { it.bucketIndex }
+                val eventBuckets = ecgRepository.getHourlyEventBuckets(session.sessionId, startMs, bucketMs)
+                    .associateBy { it.bucketIndex }
+                val allKeys = (beatBuckets.keys + eventBuckets.keys).sorted()
+                val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+                allKeys.map { bIdx ->
+                    val bb = beatBuckets[bIdx]
+                    val eb = eventBuckets[bIdx]
+                    val bStart = startMs + bIdx * bucketMs
+                    val bEnd = (bStart + bucketMs).coerceAtMost(endMs.coerceAtLeast(bStart + bucketMs))
+                    HourlyHolterStat(
+                        intervalLabel = "${timeFmt.format(Date(bStart))}-${timeFmt.format(Date(bEnd))}",
+                        startMs = bStart,
+                        endMs = bEnd,
+                        totalBeats = bb?.totalBeats ?: 0,
+                        minHr = bb?.minHr ?: 0,
+                        meanHr = bb?.avgHr?.roundToInt() ?: 0,
+                        maxHr = bb?.maxHr ?: 0,
+                        pvcCount = bb?.pvcCount ?: 0,
+                        pacCount = bb?.pacCount ?: 0,
+                        svtCount = eb?.svtCount ?: 0,
+                        pauseCount = eb?.pauseCount ?: 0
+                    )
+                }
+            } else emptyList()
+
+            val fullSessionMetrics = if (totalCleanBeats > 0 || eventCounts.isNotEmpty()) {
+                HolterReportBuilder.FullSessionReportMetrics(
+                    totalBeats = if (totalCleanBeats > 0) totalCleanBeats else session.totalBeats,
+                    pvcTotal = beatCounts[BeatType.VEB.name] ?: session.vebCount,
+                    pacTotal = beatCounts[BeatType.SVEB.name] ?: session.svebCount,
+                    minHrBpm = minHrBeat?.hrBpm ?: hrStats?.minHr ?: session.minHr,
+                    minHrTimeMs = minHrBeat?.timestampMs ?: startMs,
+                    meanHrBpm = hrStats?.avgHr?.roundToInt() ?: session.meanHr,
+                    maxHrBpm = maxHrBeat?.hrBpm ?: hrStats?.maxHr ?: session.maxHr,
+                    maxHrTimeMs = maxHrBeat?.timestampMs ?: startMs,
+                    pvcCouplets = eventCounts[RhythmEventType.VEB_COUPLET.name] ?: session.coupletCount,
+                    pvcTriplets = eventCounts[RhythmEventType.VEB_TRIPLET.name] ?: 0,
+                    nsvtEpisodes = eventCounts[RhythmEventType.NSVT.name] ?: 0,
+                    vtRuns = eventCounts[RhythmEventType.VEB_RUN.name] ?: 0,
+                    bigeminyEpisodes = eventCounts[RhythmEventType.BIGEMINY.name] ?: 0,
+                    trigeminyEpisodes = eventCounts[RhythmEventType.TRIGEMINY.name] ?: 0,
+                    atrialRuns = eventCounts[RhythmEventType.SVEB_RUN.name] ?: 0,
+                    nsSvtEpisodes = eventCounts[RhythmEventType.NS_SVT.name] ?: 0,
+                    svtEpisodes = eventCounts[RhythmEventType.TACHYCARDIA.name] ?: 0,
+                    afibEpisodes = eventCounts[RhythmEventType.AFIB_SUSPECT.name] ?: 0,
+                    pauseCount = eventCounts[RhythmEventType.PAUSE.name] ?: 0,
+                    longestPauseMs = if (longestRrMs > 0f) longestRrMs else session.longestPauseMs,
+                    bradycardiaEpisodes = eventCounts[RhythmEventType.BRADYCARDIA.name] ?: 0,
+                    stElevationEpisodes = eventCounts[RhythmEventType.ST_ELEVATION.name] ?: 0,
+                    stDepressionEpisodes = eventCounts[RhythmEventType.ST_DEPRESSION.name] ?: 0,
+                    hourlyStats = hourlyStats
+                )
+            } else null
+
+            // Downsampled ST history across full session from paged normal beats (bounded <= 2000 pts)
+            val sampledStPoints = ArrayList<StSegmentPoint>()
+            if (totalCleanBeats > 0) {
+                var offset = 0
+                val pageSize = 500
+                val stride = (totalCleanBeats / 1500).coerceAtLeast(1)
+                var seen = 0
+                while (sampledStPoints.size < 2000) {
+                    val page = ecgRepository.getNormalBeatsPage(session.sessionId, pageSize, offset)
+                    if (page.isEmpty()) break
+                    for (b in page) {
+                        if (seen % stride == 0 && sampledStPoints.size < 2000) {
+                            val uv = b.stElevationMv * 1000f
+                            sampledStPoints.add(StSegmentPoint(b.timestampMs, uv, uv))
+                        }
+                        seen++
+                    }
+                    if (page.size < pageSize) break
+                    offset += page.size
+                }
+            }
+
+            // Downsampled HR trend from chunked HR logs (or bounded preview beats)
+            val hrPoints = ArrayList<Pair<Long, Int>>()
+            ecgRepository.forEachHrChunk(session.sessionId) { _, chunk ->
+                for (h in chunk) {
+                    if (h.heartRateBpm > 0 && (hrPoints.isEmpty() || h.timestampMs - hrPoints.last().first >= 30_000L)) {
+                        hrPoints.add(Pair(h.timestampMs, h.heartRateBpm))
+                    }
+                }
+            }
+
             if (previewCorrected.size >= 260) {
+                val previewGaps = ecgRepository.getGapsOverlappingRange(session.sessionId, previewStartMs, previewEndMs)
+                    .map { TimeGap(it.startTimestampMs, it.endTimestampMs, it.reason) }
                 val peaks = QrsDetector.detectRPeaks(previewCorrected, fs)
-                val cls = BeatClassifier.classify(peaks, previewCorrected, fs, previewStartMs)
+                val cls = BeatClassifier.classify(
+                    peaks = peaks,
+                    signal = previewCorrected,
+                    fs = fs,
+                    startTimestampMs = previewStartMs,
+                    sampleTimestampsMs = previewTs,
+                    gaps = previewGaps
+                )
                 val snapshots = BeatClassifier.extractLeadSnapshots(
                     events = cls.events,
                     annotations = cls.annotations,
                     signal = previewCorrected,
                     fs = fs,
                     startTimestampMs = previewStartMs,
-                    windowDurationSeconds = 6.0f
+                    windowDurationSeconds = 6.0f,
+                    sampleTimestampsMs = previewTs
                 )
                 beatAnnotations.value = cls.annotations
                 rhythmEvents.value = if (logEvents.isNotEmpty()) logEvents else cls.events
                 _capturedArrhythmias.value = snapshots
-                _stHistory.value = cls.stHistory
+                _stHistory.value = if (sampledStPoints.isNotEmpty()) sampledStPoints else cls.stHistory
                 _stEvents.value = cls.stEvents
                 _signalQuality.value = cls.signalQuality
 
-                val sveb = maxOf(session.svebCount, cls.svebCount)
-                val veb = maxOf(session.vebCount, cls.vebCount)
+                val sveb = fullSessionMetrics?.pacTotal ?: maxOf(session.svebCount, cls.svebCount)
+                val veb = fullSessionMetrics?.pvcTotal ?: maxOf(session.vebCount, cls.vebCount)
                 val total = sveb + veb
                 _svebCount.value = sveb
                 _vebCount.value = veb
                 _totalExtrasystoles.value = total
-                _extrapolationPerDay.value = if (session.durationSeconds >= 60L) {
-                    ((total.toDouble() / session.durationSeconds.toDouble()) * 86400.0).toInt()
+                _extrapolationPerDay.value = if (analyzableSec >= 60L) {
+                    ((total.toDouble() / analyzableSec.toDouble()) * 86400.0).toInt()
                 } else 0
 
                 val waveRes = WaveAnalyzer.analyze(previewCorrected, peaks, fs)
@@ -595,14 +749,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val hrv = HrvCalculator.calculate(rrArray, timesArray, ampArray)
                 _hrvResult.value = hrv
 
-                val hrPoints = ArrayList<Pair<Long, Int>>()
-                ecgRepository.forEachHrChunk(session.sessionId) { _, chunk ->
-                    for (h in chunk) {
-                        if (h.heartRateBpm > 0 && (hrPoints.isEmpty() || h.timestampMs - hrPoints.last().first >= 30_000L)) {
-                            hrPoints.add(Pair(h.timestampMs, h.heartRateBpm))
-                        }
-                    }
-                }
                 if (hrPoints.isEmpty()) {
                     cls.annotations.forEach { ann ->
                         if (ann.rrIntervalMs in 200f..2500f) {
@@ -614,8 +760,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 _holterReport.value = HolterReportBuilder.build(
                     sessionTitle = "${session.title} [${session.status}]",
-                    startTimestampMs = session.startTimestampMs,
-                    durationSeconds = session.durationSeconds.coerceAtLeast(1L),
+                    startTimestampMs = startMs,
+                    durationSeconds = recordedSec.coerceAtLeast(1L),
                     sampleRateHz = fs,
                     annotations = cls.annotations,
                     events = rhythmEvents.value,
@@ -625,26 +771,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     hrHistory = hrPoints,
                     fullSignal = previewCorrected,
                     stEvents = cls.stEvents,
-                    stHistory = cls.stHistory,
-                    signalQuality = cls.signalQuality
+                    stHistory = _stHistory.value,
+                    signalQuality = cls.signalQuality,
+                    recordedDurationSeconds = recordedSec,
+                    analyzableDurationSeconds = analyzableSec,
+                    totalGapDurationMs = totalGapMs,
+                    gapCount = totalGapCount,
+                    fullSessionMetrics = fullSessionMetrics,
+                    symptoms = loadedSymptoms
                 )
             } else {
-                _svebCount.value = session.svebCount
-                _vebCount.value = session.vebCount
-                _totalExtrasystoles.value = session.svebCount + session.vebCount
+                val sveb = fullSessionMetrics?.pacTotal ?: session.svebCount
+                val veb = fullSessionMetrics?.pvcTotal ?: session.vebCount
+                _svebCount.value = sveb
+                _vebCount.value = veb
+                _totalExtrasystoles.value = sveb + veb
                 rhythmEvents.value = logEvents
+                _stHistory.value = sampledStPoints
+                _hrHistory.value = hrPoints
                 _holterReport.value = HolterReportBuilder.build(
                     sessionTitle = "${session.title} [${session.status}]",
-                    startTimestampMs = session.startTimestampMs,
-                    durationSeconds = session.durationSeconds.coerceAtLeast(1L),
+                    startTimestampMs = startMs,
+                    durationSeconds = recordedSec.coerceAtLeast(1L),
                     sampleRateHz = fs,
                     annotations = emptyList(),
                     events = logEvents,
                     snapshots = emptyList(),
                     waveAnalysis = null,
                     hrvResult = null,
-                    hrHistory = emptyList(),
-                    fullSignal = previewCorrected
+                    hrHistory = hrPoints,
+                    fullSignal = previewCorrected,
+                    stHistory = sampledStPoints,
+                    recordedDurationSeconds = recordedSec,
+                    analyzableDurationSeconds = analyzableSec,
+                    totalGapDurationMs = totalGapMs,
+                    gapCount = totalGapCount,
+                    fullSessionMetrics = fullSessionMetrics,
+                    symptoms = loadedSymptoms
                 )
             }
 
@@ -755,13 +918,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (savedId != null) {
             viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
                 val samples = ecgRepository.getEcgSamplesInRange(savedId, startMs, endMs)
-                if (samples.isNotEmpty()) {
+                val gaps = ecgRepository.getGapsOverlappingRange(savedId, startMs, endMs)
+                windowGaps.value = gaps
+                if (samples.isNotEmpty() || gaps.isNotEmpty()) {
                     val raw = FloatArray(samples.size) { samples[it].microvolts / 1000f }
                     val corr = FloatArray(samples.size) { samples[it].filteredMv }
                     val ts = LongArray(samples.size) { samples[it].timestampMs }
                     windowSignal.value = if (_detailViewState.value.baselineCorrectionEnabled) corr else raw
                     windowTimestamps.value = ts
-                    windowAnnotations.value = beatAnnotations.value.filter { it.timestampMs in startMs..endMs }
+                    val dbBeats = ecgRepository.getBeatsInRange(savedId, startMs, endMs).mapNotNull { b ->
+                        val bType = BeatType.entries.firstOrNull { it.name == b.beatType } ?: return@mapNotNull null
+                        BeatAnnotation(
+                            sampleIndex = 0,
+                            timestampMs = b.timestampMs,
+                            beatType = bType,
+                            rrIntervalMs = b.rrIntervalMs,
+                            qrsWidthMs = b.qrsWidthMs,
+                            stElevationMv = b.stElevationMv,
+                            rAmplitudeMv = b.rAmplitudeMv,
+                            isCouplet = b.isCouplet,
+                            isTriplet = b.isTriplet,
+                            isBigeminy = b.isBigeminy,
+                            isTrigeminy = b.isTrigeminy
+                        )
+                    }
+                    windowAnnotations.value = if (dbBeats.isNotEmpty()) {
+                        dbBeats
+                    } else {
+                        beatAnnotations.value.filter { it.timestampMs in startMs..endMs }
+                    }
                     return@launch
                 }
                 fallbackWindowFromLiveRing(startMs, endMs, effectiveDur)
@@ -772,6 +957,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun fallbackWindowFromLiveRing(startMs: Long, endMs: Long, effectiveDur: Float) {
+        windowGaps.value = emptyList()
         val live = PolarH10BleService.getLiveEcgSnapshot(HolterSessionRecorder.MAX_LIVE_ECG_SAMPLES)
         if (live.isEmpty()) {
             windowSignal.value = FloatArray(0)
@@ -812,53 +998,281 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _detailViewState.value = _detailViewState.value.copy(hrChartZoomMinutes = minutes)
     }
 
-    fun bookmarkSymptomSnippet(tag: String = "Symptom Bookmark") {
+    /**
+     * One-tap patient symptom marker: captures current timestamp, real HR, and latest 6 s
+     * ECG snippet in its own symptom_entries table with RhythmEventType.SYMPTOM_EVENT
+     * (never uses PAC_ISOLATED, so symptoms never change PAC counts).
+     */
+    fun bookmarkSymptomSnippet(tag: String = "Marked Symptom") {
         viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
             val snippet = PolarH10BleService.getLiveEcgSnapshot(maxSamples = 780) // 6s @ 130Hz
             val snippetSamples = FloatArray(snippet.size) { snippet[it].filteredMv }
+            val winStart = snippet.firstOrNull()?.timestampMs ?: 0L
             val now = System.currentTimeMillis()
             val hr = currentHeartRate.value
             val sid = PolarH10BleService.activeSessionId.value ?: loadedSavedSession?.sessionId ?: "live_unrecorded"
-            val log = DetectionLogEntity(
+            val payload = if (snippet.isNotEmpty()) HolterChunkCodec.encodeEcg(snippet) else ByteArray(0)
+
+            val entity = SymptomEntryEntity(
                 sessionId = sid,
                 timestampMs = now,
-                eventType = "SYMPTOM_SNIPPET",
-                hrBpm = hr,
-                rrIntervalMs = if (hr > 0) (60000f / hr) else 0f,
-                rAmplitudeMv = if (snippetSamples.isNotEmpty()) snippetSamples.maxOrNull() ?: 0f else 0f,
-                description = "Patient Holter Snippet: $tag at ${formatTime(now)}",
-                severity = "WARNING"
+                markedAtMs = now,
+                tag = tag.ifBlank { "Marked Symptom" },
+                notes = "",
+                severity = "",
+                heartRateBpm = hr,
+                windowStartMs = winStart,
+                sampleRateHz = 130f,
+                ecgSnippetPayload = payload
             )
-            ecgRepository.logDetectionEvent(log)
-
-            if (snippetSamples.size >= 65) {
-                val winStart = snippet.firstOrNull()?.timestampMs ?: (now - ((snippetSamples.size / 130f) * 1000f).toLong())
-                val peaks = QrsDetector.detectRPeaks(snippetSamples, 130f)
-                val cls = if (peaks.size >= 2) BeatClassifier.classify(peaks, snippetSamples, 130f, winStart) else null
-                val snap = ArrhythmiaSnapshot(
-                    id = "bookmark_$now",
-                    type = RhythmEventType.PAC_ISOLATED,
-                    title = "Patient Symptom Bookmark: $tag",
-                    details = "Captured 6s ECG Lead strip manually tagged '$tag' (HR $hr bpm)",
-                    eventTimestampMs = now,
-                    endTimestampMs = now,
-                    durationSeconds = snippetSamples.size / 130f,
-                    windowStartMs = winStart,
-                    sampleRateHz = 130f,
-                    leadSamplesMv = snippetSamples,
-                    beatMarkersInSnippet = cls?.annotations ?: emptyList(),
-                    heartRateBpm = hr,
-                    qrsWidthMs = cls?.annotations?.lastOrNull()?.qrsWidthMs ?: 0f,
-                    rrIntervalMs = if (hr > 0) 60000f / hr else 0f,
-                    couplingRatioPercent = 100,
-                    compensatoryPauseMs = 0f
+            val newId = ecgRepository.insertSymptom(entity)
+            ecgRepository.logDetectionEvent(
+                DetectionLogEntity(
+                    sessionId = sid,
+                    timestampMs = now,
+                    eventType = RhythmEventType.SYMPTOM_EVENT.name,
+                    hrBpm = hr,
+                    rrIntervalMs = if (hr > 0) (60000f / hr) else 0f,
+                    rAmplitudeMv = if (snippetSamples.isNotEmpty()) snippetSamples.maxOrNull() ?: 0f else 0f,
+                    description = "Patient Symptom: ${entity.tag} at ${formatTime(now)}",
+                    severity = "INFO"
                 )
-                PolarH10BleService.addLiveSnapshot(snap)
-                if (analysisSourceMode.value == AnalysisSourceMode.CURRENT_SESSION) {
-                    _capturedArrhythmias.value = PolarH10BleService.liveSnapshots.value
-                }
+            )
+
+            val beatMarkers = if (snippetSamples.size >= 65) {
+                val snippetTs = LongArray(snippet.size) { snippet[it].timestampMs }
+                val peaks = QrsDetector.detectRPeaks(snippetSamples, 130f)
+                if (peaks.size >= 2) {
+                    BeatClassifier.classify(
+                        peaks = peaks,
+                        signal = snippetSamples,
+                        fs = 130f,
+                        startTimestampMs = winStart,
+                        sampleTimestampsMs = snippetTs
+                    ).annotations
+                } else emptyList()
+            } else emptyList()
+
+            val created = SymptomEntry(
+                id = newId,
+                sessionId = sid,
+                timestampMs = now,
+                markedAtMs = now,
+                tag = entity.tag,
+                notes = "",
+                severity = "",
+                heartRateBpm = hr,
+                windowStartMs = winStart,
+                sampleRateHz = 130f,
+                leadSamplesMv = snippetSamples,
+                beatMarkersInSnippet = beatMarkers
+            )
+            val updated = (listOf(created) + _symptoms.value).sortedByDescending { it.timestampMs }
+            _symptoms.value = updated
+            _lastMarkedSymptom.value = created
+            _holterReport.value = _holterReport.value?.copy(symptoms = updated)
+        }
+    }
+
+    fun addBackDatedSymptom(tag: String, notes: String, severity: String, timestampMs: Long) {
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            val now = System.currentTimeMillis()
+            val sid = if (analysisSourceMode.value == AnalysisSourceMode.SAVED_RECORDING) {
+                loadedSavedSession?.sessionId ?: "live_unrecorded"
+            } else {
+                PolarH10BleService.activeSessionId.value ?: "live_unrecorded"
+            }
+            val (snippet, winStart, hr) = fetchEcgSnippetAround(sid, timestampMs)
+            val payload = if (snippet.isNotEmpty()) HolterChunkCodec.encodeEcg(snippet) else ByteArray(0)
+            val resolvedTag = tag.ifBlank { "Marked Symptom" }
+
+            val entity = SymptomEntryEntity(
+                sessionId = sid,
+                timestampMs = timestampMs,
+                markedAtMs = now,
+                tag = resolvedTag,
+                notes = notes.trim(),
+                severity = severity,
+                heartRateBpm = hr,
+                windowStartMs = winStart,
+                sampleRateHz = 130f,
+                ecgSnippetPayload = payload
+            )
+            val newId = ecgRepository.insertSymptom(entity)
+            ecgRepository.logDetectionEvent(
+                DetectionLogEntity(
+                    sessionId = sid,
+                    timestampMs = timestampMs,
+                    eventType = RhythmEventType.SYMPTOM_EVENT.name,
+                    hrBpm = hr,
+                    rrIntervalMs = if (hr > 0) (60000f / hr) else 0f,
+                    rAmplitudeMv = 0f,
+                    description = "Patient Symptom (back-dated): $resolvedTag${if (notes.isNotBlank()) " - $notes" else ""}",
+                    severity = "INFO"
+                )
+            )
+            val updated = loadSymptomsForSession(sid)
+            _holterReport.value = _holterReport.value?.copy(symptoms = updated)
+            _lastMarkedSymptom.value = updated.firstOrNull { it.id == newId }
+            _pdfExportStatus.value = "Symptom logged at ${formatTime(timestampMs)}"
+        }
+    }
+
+    fun updateSymptomEntry(entry: SymptomEntry, tag: String, notes: String, severity: String, timestampMs: Long) {
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            val timestampChanged = kotlin.math.abs(timestampMs - entry.timestampMs) >= 1000L
+            val snippetSamples: List<EcgSample>
+            val winStart: Long
+            val hr: Int
+            if (timestampChanged) {
+                val fetched = fetchEcgSnippetAround(entry.sessionId, timestampMs)
+                snippetSamples = fetched.first
+                winStart = fetched.second
+                hr = fetched.third
+            } else {
+                val existingEntity = ecgRepository.getSymptomById(entry.id)
+                snippetSamples = if (existingEntity != null && existingEntity.ecgSnippetPayload.isNotEmpty()) {
+                    HolterChunkCodec.decodeEcg(existingEntity.ecgSnippetPayload)
+                } else emptyList()
+                winStart = entry.windowStartMs
+                hr = entry.heartRateBpm
+            }
+            val payload = if (snippetSamples.isNotEmpty()) HolterChunkCodec.encodeEcg(snippetSamples) else ByteArray(0)
+            val updatedEntity = SymptomEntryEntity(
+                id = entry.id,
+                sessionId = entry.sessionId,
+                timestampMs = timestampMs,
+                markedAtMs = entry.markedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                tag = tag.ifBlank { "Marked Symptom" },
+                notes = notes.trim(),
+                severity = severity,
+                heartRateBpm = hr,
+                windowStartMs = winStart,
+                sampleRateHz = entry.sampleRateHz.coerceAtLeast(1f),
+                ecgSnippetPayload = payload
+            )
+            ecgRepository.updateSymptom(updatedEntity)
+            val updated = loadSymptomsForSession(entry.sessionId)
+            _holterReport.value = _holterReport.value?.copy(symptoms = updated)
+            if (_lastMarkedSymptom.value?.id == entry.id) {
+                _lastMarkedSymptom.value = null
+            }
+            _pdfExportStatus.value = "Symptom updated"
+        }
+    }
+
+    fun deleteSymptomEntry(id: Long) {
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            ecgRepository.deleteSymptomById(id)
+            val updated = _symptoms.value.filterNot { it.id == id }
+            _symptoms.value = updated
+            _holterReport.value = _holterReport.value?.copy(symptoms = updated)
+            if (_lastMarkedSymptom.value?.id == id) {
+                _lastMarkedSymptom.value = null
             }
         }
+    }
+
+    fun clearLastMarkedSymptom() {
+        _lastMarkedSymptom.value = null
+    }
+
+    fun jumpToSymptom(entry: SymptomEntry) {
+        if (analysisSourceMode.value == AnalysisSourceMode.CURRENT_SESSION && entry.leadSamplesMv.isNotEmpty()) {
+            fullSignalCorrected.value = entry.leadSamplesMv
+            fullSignalRaw.value = entry.leadSamplesMv
+            windowSignal.value = entry.leadSamplesMv
+            windowAnnotations.value = entry.beatMarkersInSnippet
+            _detailViewState.value = _detailViewState.value.copy(
+                centerTimeMs = entry.timestampMs,
+                sessionStartTimeMs = if (entry.windowStartMs > 0L) entry.windowStartMs else entry.timestampMs - 3000L,
+                sessionEndTimeMs = (if (entry.windowStartMs > 0L) entry.windowStartMs else entry.timestampMs - 3000L) +
+                    ((entry.leadSamplesMv.size / entry.sampleRateHz.coerceAtLeast(1f)) * 1000f).toLong(),
+                currentEventDescription = "Symptom: ${entry.tag}${if (entry.notes.isNotBlank()) " • ${entry.notes}" else ""}"
+            )
+            _selectedTab.value = AppTab.ECG_STRIP
+            return
+        }
+        _detailViewState.value = _detailViewState.value.copy(
+            centerTimeMs = entry.timestampMs,
+            currentEventDescription = "Symptom: ${entry.tag}${if (entry.notes.isNotBlank()) " • ${entry.notes}" else ""}"
+        )
+        val dur = if (_detailViewState.value.isSixRowMode) 60f else _detailViewState.value.windowDurationSeconds
+        updateVisibleWindow(entry.timestampMs, dur)
+        _selectedTab.value = AppTab.ECG_STRIP
+    }
+
+    private suspend fun fetchEcgSnippetAround(sessionId: String, timestampMs: Long): Triple<List<EcgSample>, Long, Int> {
+        val fromMs = timestampMs - 3000L
+        val toMs = timestampMs + 3000L
+        val dbSamples = if (sessionId != "live_unrecorded") {
+            ecgRepository.getEcgSamplesInRange(sessionId, fromMs, toMs)
+        } else emptyList()
+        val chosen = if (dbSamples.isNotEmpty()) {
+            dbSamples
+        } else {
+            PolarH10BleService.getLiveEcgSnapshot().filter { it.timestampMs in fromMs..toMs }
+        }
+        val winStart = chosen.firstOrNull()?.timestampMs ?: 0L
+        val hrFromBeats = if (sessionId != "live_unrecorded") {
+            val beats = ecgRepository.getBeatsInRange(sessionId, fromMs, toMs)
+            val nearest = beats.minByOrNull { kotlin.math.abs(it.timestampMs - timestampMs) }
+            if (nearest != null && nearest.rrIntervalMs in 200f..2500f) {
+                (60000f / nearest.rrIntervalMs).roundToInt().coerceIn(25, 280)
+            } else 0
+        } else 0
+        val hr = if (hrFromBeats > 0) hrFromBeats else if (kotlin.math.abs(System.currentTimeMillis() - timestampMs) < 15_000L) currentHeartRate.value else 0
+        return Triple(chosen, winStart, hr)
+    }
+
+    private suspend fun loadSymptomsForSession(sessionId: String): List<SymptomEntry> {
+        val loaded = ArrayList<SymptomEntry>()
+        ecgRepository.forEachSymptomPage(sessionId, pageSize = 50) { page ->
+            for (entity in page) {
+                var samples = if (entity.ecgSnippetPayload.isNotEmpty()) {
+                    HolterChunkCodec.decodeEcg(entity.ecgSnippetPayload)
+                } else emptyList()
+                var winStart = entity.windowStartMs
+                if (samples.isEmpty() && sessionId != "live_unrecorded") {
+                    samples = ecgRepository.getEcgSamplesInRange(sessionId, entity.timestampMs - 3000L, entity.timestampMs + 3000L)
+                    if (samples.isNotEmpty()) winStart = samples.first().timestampMs
+                }
+                val mv = FloatArray(samples.size) { samples[it].filteredMv }
+                val beatMarkers = if (mv.size >= 65) {
+                    val tsArr = LongArray(samples.size) { samples[it].timestampMs }
+                    val fs = entity.sampleRateHz.coerceAtLeast(1f)
+                    val peaks = QrsDetector.detectRPeaks(mv, fs)
+                    if (peaks.size >= 2) {
+                        BeatClassifier.classify(
+                            peaks = peaks,
+                            signal = mv,
+                            fs = fs,
+                            startTimestampMs = if (winStart > 0L) winStart else tsArr.first(),
+                            sampleTimestampsMs = tsArr
+                        ).annotations
+                    } else emptyList()
+                } else emptyList()
+                loaded.add(
+                    SymptomEntry(
+                        id = entity.id,
+                        sessionId = entity.sessionId,
+                        timestampMs = entity.timestampMs,
+                        markedAtMs = entity.markedAtMs,
+                        tag = entity.tag,
+                        notes = entity.notes,
+                        severity = entity.severity,
+                        heartRateBpm = entity.heartRateBpm,
+                        windowStartMs = winStart,
+                        sampleRateHz = entity.sampleRateHz.coerceAtLeast(1f),
+                        leadSamplesMv = mv,
+                        beatMarkersInSnippet = beatMarkers
+                    )
+                )
+            }
+        }
+        val sorted = loaded.sortedByDescending { it.timestampMs }
+        _symptoms.value = sorted
+        return sorted
     }
 
     fun analyzeFromBeginning(navigateToStrip: Boolean = true) {
@@ -873,8 +1287,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val fs = 130f
             val raw = FloatArray(samples.size) { samples[it].microvolts / 1000f }
             val corrected = FloatArray(samples.size) { samples[it].filteredMv }
-            val startTime = samples.first().timestampMs
-            val endTime = samples.last().timestampMs
+            val sampleTs = LongArray(samples.size) { samples[it].timestampMs }
+            val startTime = sampleTs.first()
+            val endTime = sampleTs.last()
 
             fullSignalRaw.value = raw
             fullSignalCorrected.value = corrected
@@ -885,10 +1300,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 signal = corrected,
                 fs = fs,
                 startTimestampMs = startTime,
-                bleContactDetected = bleSkinContactStatus.value
+                bleContactDetected = bleSkinContactStatus.value,
+                sampleTimestampsMs = sampleTs
             )
             val snaps = PolarH10BleService.liveSnapshots.value.ifEmpty {
-                BeatClassifier.extractLeadSnapshots(cls.events, cls.annotations, corrected, fs, startTime, 6.0f)
+                BeatClassifier.extractLeadSnapshots(
+                    events = cls.events,
+                    annotations = cls.annotations,
+                    signal = corrected,
+                    fs = fs,
+                    startTimestampMs = startTime,
+                    windowDurationSeconds = 6.0f,
+                    sampleTimestampsMs = sampleTs
+                )
             }
 
             beatAnnotations.value = cls.annotations
@@ -902,7 +1326,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val totalEctopies = cls.svebCount + cls.vebCount
             _totalExtrasystoles.value = totalEctopies
 
-            val durationSec = (corrected.size / fs).toLong().coerceAtLeast(1L)
+            val durationSec = ((endTime - startTime) / 1000L).coerceAtLeast(1L)
             _sessionDurationText.value = formatHms(durationSec)
             _sessionTimestamp.value = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(startTime))
             _extrapolationPerDay.value = if (durationSec >= 60L) {
@@ -942,7 +1366,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 fullSignal = corrected,
                 stEvents = cls.stEvents,
                 stHistory = cls.stHistory,
-                signalQuality = cls.signalQuality
+                signalQuality = cls.signalQuality,
+                symptoms = _symptoms.value
             )
 
             _detailViewState.value = _detailViewState.value.copy(
@@ -960,24 +1385,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun rebuildHolterReportFromAvailableData() {
+        val saved = loadedSavedSession
+        if (analysisSourceMode.value == AnalysisSourceMode.SAVED_RECORDING && saved != null) {
+            loadSavedSession(saved, targetTab = null)
+            return
+        }
         viewModelScope.launch(Dispatchers.Default + vmExceptionHandler) {
             val fs = 130f
+            val live = PolarH10BleService.getLiveEcgSnapshot(HolterSessionRecorder.MAX_LIVE_ECG_SAMPLES)
             val signal = if (fullSignalCorrected.value.isNotEmpty()) {
                 fullSignalCorrected.value
             } else {
-                val live = PolarH10BleService.getLiveEcgSnapshot(HolterSessionRecorder.MAX_LIVE_ECG_SAMPLES)
                 FloatArray(live.size) { live[it].filteredMv }
             }
             val startMs = when {
                 _detailViewState.value.sessionStartTimeMs > 0L -> _detailViewState.value.sessionStartTimeMs
+                live.isNotEmpty() -> live.first().timestampMs
                 PolarH10BleService.liveStreamStartMs.value > 0L -> PolarH10BleService.liveStreamStartMs.value
                 else -> 0L
             }
-            val durSec = if (signal.isNotEmpty()) (signal.size / fs).toLong().coerceAtLeast(1L) else recordingDurationSeconds.value.coerceAtLeast(0L)
+            val endMs = when {
+                live.isNotEmpty() -> live.last().timestampMs
+                _detailViewState.value.sessionEndTimeMs > startMs -> _detailViewState.value.sessionEndTimeMs
+                else -> startMs
+            }
+            val durSec = when {
+                endMs > startMs -> ((endMs - startMs) / 1000L).coerceAtLeast(1L)
+                recordingDurationSeconds.value > 0L -> recordingDurationSeconds.value
+                else -> 0L
+            }
             val snaps = if (_capturedArrhythmias.value.isNotEmpty()) _capturedArrhythmias.value else PolarH10BleService.liveSnapshots.value
 
             _holterReport.value = HolterReportBuilder.build(
-                sessionTitle = if (analysisSourceMode.value == AnalysisSourceMode.SAVED_RECORDING) "Saved Holter Recording" else "Polar H10 Holter Session",
+                sessionTitle = "Polar H10 Holter Session",
                 startTimestampMs = startMs,
                 durationSeconds = durSec,
                 sampleRateHz = fs,
@@ -990,7 +1430,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 fullSignal = signal,
                 stEvents = _stEvents.value,
                 stHistory = _stHistory.value,
-                signalQuality = _signalQuality.value
+                signalQuality = _signalQuality.value,
+                symptoms = _symptoms.value
             )
         }
     }
@@ -1022,10 +1463,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val signal = if (fullSignalCorrected.value.isNotEmpty()) fullSignalCorrected.value else FloatArray(live.size) { live[it].filteredMv }
                     val startMs = when {
                         _detailViewState.value.sessionStartTimeMs > 0L -> _detailViewState.value.sessionStartTimeMs
+                        live.isNotEmpty() -> live.first().timestampMs
                         PolarH10BleService.liveStreamStartMs.value > 0L -> PolarH10BleService.liveStreamStartMs.value
                         else -> 0L
                     }
-                    val durSec = if (signal.isNotEmpty()) (signal.size / fs).toLong().coerceAtLeast(1L) else 0L
+                    val endMs = if (live.isNotEmpty()) live.last().timestampMs else _detailViewState.value.sessionEndTimeMs
+                    val durSec = if (endMs > startMs) ((endMs - startMs) / 1000L).coerceAtLeast(1L) else recordingDurationSeconds.value.coerceAtLeast(0L)
                     HolterReportBuilder.build(
                         sessionTitle = "Polar H10 Holter Report",
                         startTimestampMs = startMs,
@@ -1040,11 +1483,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         fullSignal = signal,
                         stEvents = _stEvents.value,
                         stHistory = _stHistory.value,
-                        signalQuality = _signalQuality.value
+                        signalQuality = _signalQuality.value,
+                        symptoms = _symptoms.value
                     )
                 }
                 _holterReport.value = summary
-                val file = HolterPdfExporter.exportHolterReportPdf(context, summary)
+                val persisted = loadedSavedSession
+                val file = if (persisted != null) {
+                    HolterPdfExporter.exportHolterReportPdfPaged(context, ecgRepository, persisted, summary)
+                } else {
+                    HolterPdfExporter.exportHolterReportPdf(context, summary)
+                }
                 _pendingSavePdfFile.value = file
                 _pdfExportStatus.value = "Holter Report PDF exported: ${file.name}"
                 if (openOrShare && !prepareForSaveOnly) {

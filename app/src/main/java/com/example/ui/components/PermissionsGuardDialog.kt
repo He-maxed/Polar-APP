@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,33 +36,26 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ble.RootKeepAliveState
 import com.example.ui.theme.ClinicalBorder
 import com.example.ui.theme.ClinicalCardBg
 import com.example.ui.theme.ClinicalTextPrimary
 import com.example.ui.theme.ClinicalTextSecondary
 import com.example.ui.theme.MedicalGreen
-import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
 
 /**
- * Survival & Clinical Reliability Permissions Guard Dialog.
- * Ensures 24/7 background ECG streaming & permanent notification survival using standard
- * Android Foreground Service + WakeLock + Battery Optimization Exemption, with an optional
- * Root / KernelSU / Magisk background keep-alive guard for rooted devices.
+ * Standard Android Survival & Permissions Dialog.
+ * Root / KernelSU / Magisk keep-alive guard lives in AdvancedSettingsDialog.
  */
 @Composable
 fun PermissionsGuardDialog(
     hasBluetoothPermission: Boolean,
     hasNotificationPermission: Boolean,
     isIgnoringBatteryOptimizations: Boolean,
-    rootKeepAliveState: RootKeepAliveState = RootKeepAliveState(),
     onRequestBluetooth: () -> Unit,
     onRequestNotification: () -> Unit,
     onRequestBatteryOptimization: () -> Unit,
-    onEnableRootKeepAlive: () -> Unit = {},
-    onDisableRootKeepAlive: () -> Unit = {},
     onOpenAppSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -73,13 +65,13 @@ fun PermissionsGuardDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Default.Shield,
-                    contentDescription = "24/7 Clinical Guardian",
+                    contentDescription = "Holter Permissions",
                     tint = MedicalTeal,
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "24/7 Holter Survival & Permissions",
+                    text = "Background Permissions",
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
                     color = ClinicalTextPrimary
@@ -92,7 +84,7 @@ fun PermissionsGuardDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "To ensure Live ECG never drops and every PVC, PAC, and SVT is captured cleanly—even when the screen locks—grant Android's standard background survival permissions:",
+                    text = "Grant these permissions so recordings continue smoothly while the screen is locked.",
                     fontSize = 12.sp,
                     color = ClinicalTextSecondary,
                     lineHeight = 17.sp
@@ -100,8 +92,8 @@ fun PermissionsGuardDialog(
 
                 PermissionStatusRow(
                     icon = Icons.Default.Bluetooth,
-                    title = "Polar BLE Scan & Connect",
-                    subtitle = "Required for 130 Hz real-time ECG & ACC stream + auto-reconnect",
+                    title = "Bluetooth Scan & Connect",
+                    subtitle = "Connect to Polar H10 for 130 Hz ECG and auto-reconnect",
                     granted = hasBluetoothPermission,
                     buttonText = "Grant",
                     testTag = "btn_perm_bluetooth",
@@ -110,8 +102,8 @@ fun PermissionsGuardDialog(
 
                 PermissionStatusRow(
                     icon = Icons.Default.NotificationsActive,
-                    title = "Permanent Holter Notification",
-                    subtitle = "Keeps Foreground Guardian Service pinned in Android OS",
+                    title = "Notifications",
+                    subtitle = "Keeps the foreground service active and posts disconnect/battery alerts",
                     granted = hasNotificationPermission,
                     buttonText = "Enable",
                     testTag = "btn_perm_notification",
@@ -120,104 +112,12 @@ fun PermissionsGuardDialog(
 
                 PermissionStatusRow(
                     icon = Icons.Default.BatteryChargingFull,
-                    title = "Unrestricted Battery Usage",
-                    subtitle = "Prevents Doze Mode from pausing live ECG & PVC capture",
+                    title = "Unrestricted Battery",
+                    subtitle = "Prevents Doze mode from interrupting long recordings",
                     granted = isIgnoringBatteryOptimizations,
                     buttonText = "Allow",
                     testTag = "btn_perm_battery",
                     onAction = onRequestBatteryOptimization
-                )
-
-                // Optional Root / KernelSU / Magisk Keep-Alive
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(ClinicalCardBg)
-                        .border(
-                            BorderStroke(
-                                1.dp,
-                                when {
-                                    rootKeepAliveState.isEnabled -> MedicalGreen.copy(alpha = 0.4f)
-                                    rootKeepAliveState.rootAvailable -> MedicalOrange.copy(alpha = 0.45f)
-                                    else -> ClinicalBorder
-                                }
-                            ),
-                            RoundedCornerShape(10.dp)
-                        )
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (rootKeepAliveState.isEnabled) Icons.Default.CheckCircle else Icons.Default.Security,
-                            contentDescription = "Optional Root Keep-Alive",
-                            tint = when {
-                                rootKeepAliveState.isEnabled -> MedicalGreen
-                                rootKeepAliveState.rootAvailable -> MedicalOrange
-                                else -> ClinicalTextSecondary
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = "Root / KSU / Magisk Guard (Optional)",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ClinicalTextPrimary
-                            )
-                            Text(
-                                text = rootKeepAliveState.statusMessage,
-                                fontSize = 11.sp,
-                                color = ClinicalTextSecondary,
-                                lineHeight = 14.sp
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(6.dp))
-                    if (rootKeepAliveState.isEnabled) {
-                        OutlinedButton(
-                            onClick = onDisableRootKeepAlive,
-                            enabled = !rootKeepAliveState.isBusy,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("btn_perm_root_disable")
-                        ) {
-                            Text("Disable", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        Button(
-                            onClick = onEnableRootKeepAlive,
-                            enabled = !rootKeepAliveState.isBusy,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (rootKeepAliveState.rootAvailable) MedicalOrange else MedicalTeal
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("btn_perm_root_enable")
-                        ) {
-                            Text(
-                                text = if (rootKeepAliveState.isBusy) "..." else "Enable",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = "Standard non-root mode uses Android Foreground Connected-Device Service + Partial WakeLock. Root / KernelSU / Magisk is completely optional and only applies Doze, AppOps, and OOM protection if you enable it.",
-                    fontSize = 11.sp,
-                    color = ClinicalTextSecondary,
-                    lineHeight = 15.sp
                 )
             }
         },
@@ -309,14 +209,12 @@ private fun PermissionStatusRow(
             }
         } else {
             Spacer(modifier = Modifier.width(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Active",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MedicalGreen
-                )
-            }
+            Text(
+                text = "Active",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = MedicalGreen
+            )
         }
     }
 }

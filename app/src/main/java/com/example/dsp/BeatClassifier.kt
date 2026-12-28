@@ -8,12 +8,15 @@ import com.example.model.RhythmEventType
 import com.example.model.SignalQualityState
 import com.example.model.SignalQualityStatus
 import com.example.model.StSegmentPoint
+import com.example.model.TimeGap
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 object BeatClassifier {
+
+    const val GAP_THRESHOLD_MS = 250L
 
     // Strict physiological coupling & ELR/Holter evidence thresholds
     private const val PAC_PREMATURITY_RATIO = 0.83f
@@ -56,13 +59,56 @@ object BeatClassifier {
         signal: FloatArray,
         fs: Float,
         startTimestampMs: Long,
-        bleContactDetected: Boolean? = null
+        bleContactDetected: Boolean? = null,
+        sampleTimestampsMs: LongArray? = null,
+        gaps: List<TimeGap> = emptyList()
     ): ClassificationResult {
+        val hasRealTs = sampleTimestampsMs != null && sampleTimestampsMs.size == signal.size
+        fun sampleTimeMs(idx: Int): Long {
+            if (signal.isEmpty()) return startTimestampMs
+            val clamped = idx.coerceIn(0, signal.size - 1)
+            return if (hasRealTs) {
+                sampleTimestampsMs!![clamped]
+            } else {
+                startTimestampMs + ((clamped / fs) * 1000.0).toLong()
+            }
+        }
+
+        // Prefix sum of inter-sample dropouts (>= GAP_THRESHOLD_MS) for O(1) gap checks
+        val gapPrefix = if (hasRealTs && signal.size > 1) {
+            IntArray(signal.size).also { pref ->
+                for (k in 1 until signal.size) {
+                    val delta = sampleTimestampsMs!![k] - sampleTimestampsMs[k - 1]
+                    pref[k] = pref[k - 1] + if (delta >= GAP_THRESHOLD_MS) 1 else 0
+                }
+            }
+        } else null
+
+        fun hasGapBetweenSamples(sampleA: Int, sampleB: Int): Boolean {
+            if (signal.isEmpty()) return false
+            val lo = minOf(sampleA, sampleB).coerceIn(0, signal.size - 1)
+            val hi = maxOf(sampleA, sampleB).coerceIn(0, signal.size - 1)
+            if (hi > lo && gapPrefix != null && (gapPrefix[hi] - gapPrefix[lo]) > 0) {
+                return true
+            }
+            if (gaps.isNotEmpty()) {
+                val tA = sampleTimeMs(lo)
+                val tB = sampleTimeMs(hi)
+                for (g in gaps) {
+                    if (g.endTimestampMs >= tA && g.startTimestampMs <= tB) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
         val qualityAnalysis = SignalQualityAnalyzer.analyzeSignal(
             signal = signal,
             fs = fs,
             startTimestampMs = startTimestampMs,
-            bleContactDetected = bleContactDetected
+            bleContactDetected = bleContactDetected,
+            sampleTimestampsMs = sampleTimestampsMs
         )
         val n = peaks.size
         if (n == 0 || signal.isEmpty() || fs <= 0f) {
@@ -98,7 +144,17 @@ object BeatClassifier {
             val isoBase = QrsDetector.estimateLocalPrBaseline(signal, p, fs)
             rSignedRel[i] = signal[p] - isoBase
             rAmp[i] = abs(rSignedRel[i])
-            rr[i] = if (i > 0) ((p - peaks[i - 1]) / fs) * 1000f else 0f
+            rr[i] = if (i > 0) {
+                val prevP = peaks[i - 1].coerceIn(0, signal.size - 1)
+                if (hasGapBetweenSamples(prevP, p)) {
+                    0f // Never compute RR across a dropout/gap
+                } else if (hasRealTs) {
+                    val dt = (sampleTimestampsMs!![p] - sampleTimestampsMs[prevP]).toFloat()
+                    if (dt > 0f) dt else 0f
+                } else {
+                    ((p - prevP) / fs) * 1000f
+                }
+            } else 0f
 
             // Gate artifacts / lead-off segments before beat feature extraction
             val winQuality = qualityAnalysis.stateAtSample(p)
@@ -186,7 +242,7 @@ object BeatClassifier {
                 localBaselineRr[i] = baselineRr
 
                 val curRR = rr[i]
-                val nextRR = if (i + 1 < n && labels[i + 1] != BeatType.ARTIFACT) rr[i + 1] else null
+                val nextRR = if (i + 1 < n && labels[i + 1] != BeatType.ARTIFACT && rr[i + 1] > 0f) rr[i + 1] else null
                 val prevCleanRR = findPreviousSinusRr(i, rr, labels, baselineRr)
                 val expectedTrendRr = estimateRsaTrendRr(i, rr, labels, baselineRr)
 
@@ -222,6 +278,8 @@ object BeatClassifier {
                 // Post-interpolated-PVC sinus beat: R_{i-2} -> R_i matches 1.0x sinus cycle while matching dominant cluster
                 val isPostInterpolatedSinus = i >= 2 &&
                     labels[i - 1] == BeatType.VEB &&
+                    rr[i - 1] > 0f &&
+                    curRR > 0f &&
                     feat.matchesDominantCluster &&
                     ((rr[i - 1] + curRR) / baselineRr.coerceAtLeast(1f)) in 0.84f..1.25f
 
@@ -328,13 +386,13 @@ object BeatClassifier {
         while (i < n) {
             if (labels[i] == BeatType.VEB) {
                 var j = i
-                while (j < n && labels[j] == BeatType.VEB) {
+                while (j < n && labels[j] == BeatType.VEB && (j == i || !hasGapBetweenSamples(peaks[j - 1], peaks[j]))) {
                     j++
                 }
                 val runLen = j - i
-                val runStartMs = startTimestampMs + ((peaks[i] / fs) * 1000).toLong()
-                val runEndMs = startTimestampMs + ((peaks[j - 1] / fs) * 1000).toLong()
-                val rawDurSec = ((peaks[j - 1] - peaks[i]) / fs).coerceAtLeast(0.4f)
+                val runStartMs = sampleTimeMs(peaks[i])
+                val runEndMs = sampleTimeMs(peaks[j - 1])
+                val rawDurSec = ((runEndMs - runStartMs) / 1000f).coerceAtLeast(0.4f)
                 val validRrs = (i until j).mapNotNull { idx -> if (idx > 0 && rr[idx] in 180f..2000f) rr[idx] else null }
                 val meanRunRr = if (validRrs.isNotEmpty()) validRrs.average().toFloat() else 600f
                 val runBpm = if (meanRunRr > 0f) (60000f / meanRunRr).roundToInt() else 100
@@ -443,6 +501,7 @@ object BeatClassifier {
                 var endRun = sIdx
                 while (endRun + 1 < n) {
                     val next = endRun + 1
+                    if (hasGapBetweenSamples(peaks[endRun], peaks[next])) break
                     val nextNarrow = labels[next] != BeatType.VEB &&
                         labels[next] != BeatType.ARTIFACT &&
                         (qrsWidth[next] < WIDE_QRS_MS || features[next]?.matchesDominantCluster == true)
@@ -459,8 +518,10 @@ object BeatClassifier {
                     val minRunRr = runRrs.minOrNull() ?: meanRunRr
                     val avgBpm = if (meanRunRr > 0f) (60000f / meanRunRr).roundToInt() else 120
                     val peakBpm = if (minRunRr > 0f) (60000f / minRunRr).roundToInt() else avgBpm
-                    val durSec = ((peaks[endRun] - peaks[sIdx]) / fs).coerceAtLeast(0.5f)
-                    val abruptOnset = rr[sIdx] <= localBaselineRr[sIdx] * 0.80f || labels[sIdx] == BeatType.SVEB
+                    val runStartMs = sampleTimeMs(peaks[sIdx])
+                    val runEndMs = sampleTimeMs(peaks[endRun])
+                    val durSec = ((runEndMs - runStartMs) / 1000f).coerceAtLeast(0.5f)
+                    val abruptOnset = (rr[sIdx] > 0f && rr[sIdx] <= localBaselineRr[sIdx] * 0.80f) || labels[sIdx] == BeatType.SVEB
                     val isTrueSvt = meanRunRr <= SVT_MAX_RR_MS && (abruptOnset || minRunRr <= SVT_FAST_RR_MS)
 
                     for (k in sIdx..endRun) inSvtOrAtrialRun[k] = true
@@ -472,8 +533,8 @@ object BeatClassifier {
                                 RhythmEvent(
                                     id = "ev_svt_${peaks[sIdx]}",
                                     type = RhythmEventType.TACHYCARDIA,
-                                    startTimestampMs = startTimestampMs + ((peaks[sIdx] / fs) * 1000).toLong(),
-                                    endTimestampMs = startTimestampMs + ((peaks[endRun] / fs) * 1000).toLong(),
+                                    startTimestampMs = runStartMs,
+                                    endTimestampMs = runEndMs,
                                     durationSeconds = durSec,
                                     details = String.format(Locale.US, "Sustained SVT ($runBeats narrow beats over %.1fs, avg $avgBpm bpm, peak $peakBpm bpm)", durSec),
                                     sampleStartIndex = peaks[sIdx],
@@ -486,8 +547,8 @@ object BeatClassifier {
                                 RhythmEvent(
                                     id = "ev_nssvt_${peaks[sIdx]}",
                                     type = RhythmEventType.NS_SVT,
-                                    startTimestampMs = startTimestampMs + ((peaks[sIdx] / fs) * 1000).toLong(),
-                                    endTimestampMs = startTimestampMs + ((peaks[endRun] / fs) * 1000).toLong(),
+                                    startTimestampMs = runStartMs,
+                                    endTimestampMs = runEndMs,
                                     durationSeconds = durSec,
                                     details = String.format(Locale.US, "Non-Sustained SVT ($runBeats narrow beats, %.1fs, avg $avgBpm bpm, peak $peakBpm bpm)", durSec),
                                     sampleStartIndex = peaks[sIdx],
@@ -500,8 +561,8 @@ object BeatClassifier {
                             RhythmEvent(
                                 id = "ev_svebrun_${peaks[sIdx]}",
                                 type = RhythmEventType.SVEB_RUN,
-                                startTimestampMs = startTimestampMs + ((peaks[sIdx] / fs) * 1000).toLong(),
-                                endTimestampMs = startTimestampMs + ((peaks[endRun] / fs) * 1000).toLong(),
+                                startTimestampMs = runStartMs,
+                                endTimestampMs = runEndMs,
                                 durationSeconds = durSec,
                                 details = "Atrial / PAC Run ($runBeats SVEB beats @ ~$avgBpm bpm)",
                                 sampleStartIndex = peaks[sIdx],
@@ -519,7 +580,7 @@ object BeatClassifier {
         // 2c. Emit individual PVC & PAC events so isolated PVCs and PACs are always preserved with snapshots
         for (idx in 0 until n) {
             if (labels[idx] == BeatType.VEB && !inVebMulti[idx]) {
-                val ts = startTimestampMs + ((peaks[idx] / fs) * 1000).toLong()
+                val ts = sampleTimeMs(peaks[idx])
                 val curRr = rr[idx]
                 val baseRr = localBaselineRr[idx].coerceAtLeast(1f)
                 val couplingPct = if (curRr > 0f) ((curRr / baseRr) * 100f).roundToInt() else 100
@@ -545,7 +606,7 @@ object BeatClassifier {
                     )
                 )
             } else if (labels[idx] == BeatType.SVEB && !inSvtOrAtrialRun[idx]) {
-                val ts = startTimestampMs + ((peaks[idx] / fs) * 1000).toLong()
+                val ts = sampleTimeMs(peaks[idx])
                 val curRr = rr[idx]
                 val baseRr = localBaselineRr[idx].coerceAtLeast(1f)
                 val couplingPct = if (curRr > 0f) ((curRr / baseRr) * 100f).roundToInt() else 100
@@ -574,22 +635,27 @@ object BeatClassifier {
         while (idxB <= n - 6) {
             if (labels[idxB] == BeatType.NORMAL && labels[idxB + 1] == BeatType.VEB &&
                 labels[idxB + 2] == BeatType.NORMAL && labels[idxB + 3] == BeatType.VEB &&
-                labels[idxB + 4] == BeatType.NORMAL && labels[idxB + 5] == BeatType.VEB
+                labels[idxB + 4] == BeatType.NORMAL && labels[idxB + 5] == BeatType.VEB &&
+                !hasGapBetweenSamples(peaks[idxB], peaks[idxB + 5])
             ) {
                 var endB = idxB + 5
-                while (endB + 2 < n && labels[endB + 1] == BeatType.NORMAL && labels[endB + 2] == BeatType.VEB) {
+                while (endB + 2 < n &&
+                    labels[endB + 1] == BeatType.NORMAL &&
+                    labels[endB + 2] == BeatType.VEB &&
+                    !hasGapBetweenSamples(peaks[endB], peaks[endB + 2])
+                ) {
                     endB += 2
                 }
                 for (k in idxB..endB) isBigeminy[k] = true
-                val startMs = startTimestampMs + ((peaks[idxB] / fs) * 1000).toLong()
-                val endMs = startTimestampMs + ((peaks[endB] / fs) * 1000).toLong()
+                val startMs = sampleTimeMs(peaks[idxB])
+                val endMs = sampleTimeMs(peaks[endB])
                 events.add(
                     RhythmEvent(
                         id = "ev_bigeminy_${peaks[idxB]}",
                         type = RhythmEventType.BIGEMINY,
                         startTimestampMs = startMs,
                         endTimestampMs = endMs,
-                        durationSeconds = ((peaks[endB] - peaks[idxB]) / fs).coerceAtLeast(1f),
+                        durationSeconds = ((endMs - startMs) / 1000f).coerceAtLeast(1f),
                         details = "Ventricular Bigeminy (Alternating Normal-PVC pattern across ${endB - idxB + 1} beats)",
                         sampleStartIndex = peaks[idxB],
                         sampleEndIndex = peaks[endB]
@@ -604,21 +670,22 @@ object BeatClassifier {
         // 2e. Trigeminy pattern: N-N-V-N-N-V or N-V-N-N-V-N
         var idxT = 0
         while (idxT <= n - 6) {
-            val isTrig = (labels[idxT] == BeatType.NORMAL && labels[idxT + 1] == BeatType.NORMAL && labels[idxT + 2] == BeatType.VEB &&
+            val isTrig = ((labels[idxT] == BeatType.NORMAL && labels[idxT + 1] == BeatType.NORMAL && labels[idxT + 2] == BeatType.VEB &&
                 labels[idxT + 3] == BeatType.NORMAL && labels[idxT + 4] == BeatType.NORMAL && labels[idxT + 5] == BeatType.VEB) ||
                 (labels[idxT] == BeatType.NORMAL && labels[idxT + 1] == BeatType.VEB && labels[idxT + 2] == BeatType.NORMAL &&
-                    labels[idxT + 3] == BeatType.NORMAL && labels[idxT + 4] == BeatType.VEB && labels[idxT + 5] == BeatType.NORMAL)
+                    labels[idxT + 3] == BeatType.NORMAL && labels[idxT + 4] == BeatType.VEB && labels[idxT + 5] == BeatType.NORMAL)) &&
+                !hasGapBetweenSamples(peaks[idxT], peaks[idxT + 5])
             if (isTrig) {
                 for (k in idxT..idxT + 5) isTrigeminy[k] = true
-                val startMs = startTimestampMs + ((peaks[idxT] / fs) * 1000).toLong()
-                val endMs = startTimestampMs + ((peaks[idxT + 5] / fs) * 1000).toLong()
+                val startMs = sampleTimeMs(peaks[idxT])
+                val endMs = sampleTimeMs(peaks[idxT + 5])
                 events.add(
                     RhythmEvent(
                         id = "ev_trigeminy_${peaks[idxT]}",
                         type = RhythmEventType.TRIGEMINY,
                         startTimestampMs = startMs,
                         endTimestampMs = endMs,
-                        durationSeconds = ((peaks[idxT + 5] - peaks[idxT]) / fs).coerceAtLeast(1f),
+                        durationSeconds = ((endMs - startMs) / 1000f).coerceAtLeast(1f),
                         details = "Ventricular Trigeminy (Recurring 2:1 sinus-to-PVC pattern)",
                         sampleStartIndex = peaks[idxT],
                         sampleEndIndex = peaks[idxT + 5]
@@ -636,11 +703,12 @@ object BeatClassifier {
             if (rr[idx] >= PAUSE_MS &&
                 labels[idx] != BeatType.ARTIFACT &&
                 labels[idx - 1] != BeatType.ARTIFACT &&
+                !hasGapBetweenSamples(peaks[idx - 1], peaks[idx]) &&
                 !qualityAnalysis.hasLeadOffBetween(peaks[idx - 1], peaks[idx])
             ) {
                 pauseCount++
-                val pauseStart = startTimestampMs + ((peaks[idx - 1] / fs) * 1000).toLong()
-                val pauseEnd = startTimestampMs + ((peaks[idx] / fs) * 1000).toLong()
+                val pauseStart = sampleTimeMs(peaks[idx - 1])
+                val pauseEnd = sampleTimeMs(peaks[idx])
                 events.add(
                     RhythmEvent(
                         id = "ev_pause_${peaks[idx]}",
@@ -661,19 +729,23 @@ object BeatClassifier {
         while (brIdx < n) {
             if (labels[brIdx] != BeatType.ARTIFACT && rr[brIdx] >= BRADY_MIN_RR_MS && rr[brIdx] < PAUSE_MS) {
                 var endBr = brIdx
-                while (endBr + 1 < n && labels[endBr + 1] != BeatType.ARTIFACT && rr[endBr + 1] >= BRADY_MIN_RR_MS && rr[endBr + 1] < PAUSE_MS) {
+                while (endBr + 1 < n && labels[endBr + 1] != BeatType.ARTIFACT && rr[endBr + 1] >= BRADY_MIN_RR_MS && rr[endBr + 1] < PAUSE_MS &&
+                    !hasGapBetweenSamples(peaks[endBr], peaks[endBr + 1])
+                ) {
                     endBr++
                 }
                 if (endBr - brIdx + 1 >= 4) {
                     val meanRrBr = (brIdx..endBr).map { rr[it] }.average().toFloat()
                     val bpm = if (meanRrBr > 0f) (60000f / meanRrBr).roundToInt() else 35
+                    val brStart = sampleTimeMs(peaks[brIdx])
+                    val brEnd = sampleTimeMs(peaks[endBr])
                     events.add(
                         RhythmEvent(
                             id = "ev_brady_${peaks[brIdx]}",
                             type = RhythmEventType.BRADYCARDIA,
-                            startTimestampMs = startTimestampMs + ((peaks[brIdx] / fs) * 1000).toLong(),
-                            endTimestampMs = startTimestampMs + ((peaks[endBr] / fs) * 1000).toLong(),
-                            durationSeconds = ((peaks[endBr] - peaks[brIdx]) / fs).coerceAtLeast(1f),
+                            startTimestampMs = brStart,
+                            endTimestampMs = brEnd,
+                            durationSeconds = ((brEnd - brStart) / 1000f).coerceAtLeast(1f),
                             details = "Severe Bradycardia (${endBr - brIdx + 1} beats @ ~$bpm bpm)",
                             sampleStartIndex = peaks[brIdx],
                             sampleEndIndex = peaks[endBr]
@@ -694,7 +766,8 @@ object BeatClassifier {
 
         for (idx in 0 until n) {
             val isCleanNormal = labels[idx] == BeatType.NORMAL && qualityAnalysis.isSampleClean(peaks[idx])
-            val ts = startTimestampMs + ((peaks[idx] / fs) * 1000).toLong()
+            val ts = sampleTimeMs(peaks[idx])
+            val brokeByGap = idx > 0 && hasGapBetweenSamples(peaks[idx - 1], peaks[idx])
             if (isCleanNormal) {
                 stHistory.add(
                     StSegmentPoint(
@@ -705,12 +778,12 @@ object BeatClassifier {
                 )
             }
 
-            if (isCleanNormal && stDev[idx] >= ST_ELEV_THRESH_MV && st80Dev[idx] >= ST_ELEV_THRESH_MV * 0.8f) {
+            if (!brokeByGap && isCleanNormal && stDev[idx] >= ST_ELEV_THRESH_MV && st80Dev[idx] >= ST_ELEV_THRESH_MV * 0.8f) {
                 if (stElevStart < 0) stElevStart = idx
             } else {
                 if (stElevStart >= 0 && idx - stElevStart >= 5) {
-                    val startMs = startTimestampMs + ((peaks[stElevStart] / fs) * 1000).toLong()
-                    val endMs = startTimestampMs + ((peaks[idx - 1] / fs) * 1000).toLong()
+                    val startMs = sampleTimeMs(peaks[stElevStart])
+                    val endMs = sampleTimeMs(peaks[idx - 1])
                     val avgSt = (stElevStart until idx).map { stDev[it] }.average().toFloat()
                     stEvents.add(
                         RhythmEvent(
@@ -725,15 +798,15 @@ object BeatClassifier {
                         )
                     )
                 }
-                stElevStart = -1
+                stElevStart = if (brokeByGap && isCleanNormal && stDev[idx] >= ST_ELEV_THRESH_MV && st80Dev[idx] >= ST_ELEV_THRESH_MV * 0.8f) idx else -1
             }
 
-            if (isCleanNormal && stDev[idx] <= ST_DEP_THRESH_MV && st80Dev[idx] <= ST_DEP_THRESH_MV * 0.8f) {
+            if (!brokeByGap && isCleanNormal && stDev[idx] <= ST_DEP_THRESH_MV && st80Dev[idx] <= ST_DEP_THRESH_MV * 0.8f) {
                 if (stDepStart < 0) stDepStart = idx
             } else {
                 if (stDepStart >= 0 && idx - stDepStart >= 5) {
-                    val startMs = startTimestampMs + ((peaks[stDepStart] / fs) * 1000).toLong()
-                    val endMs = startTimestampMs + ((peaks[idx - 1] / fs) * 1000).toLong()
+                    val startMs = sampleTimeMs(peaks[stDepStart])
+                    val endMs = sampleTimeMs(peaks[idx - 1])
                     val avgSt = (stDepStart until idx).map { stDev[it] }.average().toFloat()
                     stEvents.add(
                         RhythmEvent(
@@ -748,7 +821,7 @@ object BeatClassifier {
                         )
                     )
                 }
-                stDepStart = -1
+                stDepStart = if (brokeByGap && isCleanNormal && stDev[idx] <= ST_DEP_THRESH_MV && st80Dev[idx] <= ST_DEP_THRESH_MV * 0.8f) idx else -1
             }
         }
 
@@ -782,15 +855,17 @@ object BeatClassifier {
                 afibStartIdx = idx - 5
             } else if (!isIrregular && inAfib) {
                 inAfib = false
-                val durMs = ((peaks[idx] - peaks[afibStartIdx]) / fs * 1000).toLong()
-                if (durMs >= AFIB_MIN_MS) {
+                val afibStartMs = sampleTimeMs(peaks[afibStartIdx])
+                val afibEndMs = sampleTimeMs(peaks[idx])
+                val durMs = (afibEndMs - afibStartMs).coerceAtLeast(0L)
+                if (durMs >= AFIB_MIN_MS && !hasGapBetweenSamples(peaks[afibStartIdx], peaks[idx])) {
                     afibCount++
                     events.add(
                         RhythmEvent(
                             id = "ev_afib_${peaks[afibStartIdx]}",
                             type = RhythmEventType.AFIB_SUSPECT,
-                            startTimestampMs = startTimestampMs + ((peaks[afibStartIdx] / fs) * 1000).toLong(),
-                            endTimestampMs = startTimestampMs + ((peaks[idx] / fs) * 1000).toLong(),
+                            startTimestampMs = afibStartMs,
+                            endTimestampMs = afibEndMs,
                             durationSeconds = durMs / 1000f,
                             details = "Sustained irregular RR pattern suggestive of Atrial Fibrillation (${durMs / 1000}s)",
                             sampleStartIndex = peaks[afibStartIdx],
@@ -802,15 +877,17 @@ object BeatClassifier {
         }
 
         if (inAfib) {
-            val durMs = ((peaks[n - 1] - peaks[afibStartIdx]) / fs * 1000).toLong()
-            if (durMs >= AFIB_MIN_MS) {
+            val afibStartMs = sampleTimeMs(peaks[afibStartIdx])
+            val afibEndMs = sampleTimeMs(peaks[n - 1])
+            val durMs = (afibEndMs - afibStartMs).coerceAtLeast(0L)
+            if (durMs >= AFIB_MIN_MS && !hasGapBetweenSamples(peaks[afibStartIdx], peaks[n - 1])) {
                 afibCount++
                 events.add(
                     RhythmEvent(
                         id = "ev_afib_${peaks[afibStartIdx]}",
                         type = RhythmEventType.AFIB_SUSPECT,
-                        startTimestampMs = startTimestampMs + ((peaks[afibStartIdx] / fs) * 1000).toLong(),
-                        endTimestampMs = startTimestampMs + ((peaks[n - 1] / fs) * 1000).toLong(),
+                        startTimestampMs = afibStartMs,
+                        endTimestampMs = afibEndMs,
                         durationSeconds = durMs / 1000f,
                         details = "Sustained irregular RR pattern suggestive of Atrial Fibrillation (${durMs / 1000}s)",
                         sampleStartIndex = peaks[afibStartIdx],
@@ -831,7 +908,7 @@ object BeatClassifier {
             annotations.add(
                 BeatAnnotation(
                     sampleIndex = peaks[idx],
-                    timestampMs = startTimestampMs + ((peaks[idx] / fs) * 1000).toLong(),
+                    timestampMs = sampleTimeMs(peaks[idx]),
                     beatType = labels[idx],
                     rrIntervalMs = rr[idx],
                     qrsWidthMs = qrsWidth[idx],
@@ -873,11 +950,13 @@ object BeatClassifier {
         signal: FloatArray,
         fs: Float,
         startTimestampMs: Long,
-        windowDurationSeconds: Float = 6.0f
+        windowDurationSeconds: Float = 6.0f,
+        sampleTimestampsMs: LongArray? = null
     ): List<ArrhythmiaSnapshot> {
         if (events.isEmpty() || signal.isEmpty() || fs <= 0f) return emptyList()
         val windowSamples = (windowDurationSeconds * fs).toInt().coerceAtLeast(130)
         val halfWin = windowSamples / 2
+        val hasRealTs = sampleTimestampsMs != null && sampleTimestampsMs.size == signal.size
 
         return events.map { ev ->
             val centerIdx = ((ev.sampleStartIndex + ev.sampleEndIndex) / 2).coerceIn(0, signal.size - 1)
@@ -893,8 +972,16 @@ object BeatClassifier {
             }
 
             val snippet = signal.copyOfRange(sliceStart, sliceEnd)
-            val windowStartMs = startTimestampMs + ((sliceStart / fs) * 1000f).toLong()
-            val windowEndMs = startTimestampMs + ((sliceEnd / fs) * 1000f).toLong()
+            val windowStartMs = if (hasRealTs) {
+                sampleTimestampsMs!![sliceStart.coerceIn(0, signal.size - 1)]
+            } else {
+                startTimestampMs + ((sliceStart / fs) * 1000f).toLong()
+            }
+            val windowEndMs = if (hasRealTs) {
+                sampleTimestampsMs!![(sliceEnd - 1).coerceIn(0, signal.size - 1)]
+            } else {
+                startTimestampMs + ((sliceEnd / fs) * 1000f).toLong()
+            }
             val markers = annotations.filter { it.timestampMs in windowStartMs..windowEndMs }
 
             val targetAnnIdx = annotations.indexOfFirst { it.sampleIndex >= ev.sampleStartIndex }

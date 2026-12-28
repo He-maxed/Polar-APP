@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
@@ -49,9 +50,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.ArrhythmiaSnapshot
 import com.example.model.HolterReportSummary
+import com.example.model.SymptomEntry
 import com.example.ui.components.ArrhythmiaSnapshotInspectorDialog
 import com.example.ui.components.HeartRateTrendChart
 import com.example.ui.components.StSegmentChart
+import com.example.ui.components.SymptomEditorDialog
+import com.example.ui.components.SymptomRowCard
 import com.example.ui.theme.ClinicalBg
 import com.example.ui.theme.ClinicalBorder
 import com.example.ui.theme.ClinicalCardBg
@@ -79,12 +83,19 @@ fun HolterReportView(
     onInspectFullStrip: (ArrhythmiaSnapshot) -> Unit,
     onViewAllSnapshots: () -> Unit,
     onBack: () -> Unit,
+    symptoms: List<SymptomEntry> = report?.symptoms ?: emptyList(),
+    onAddBackDatedSymptom: (tag: String, notes: String, severity: String, timestampMs: Long) -> Unit = { _, _, _, _ -> },
+    onUpdateSymptom: (entry: SymptomEntry, tag: String, notes: String, severity: String, timestampMs: Long) -> Unit = { _, _, _, _, _ -> },
+    onDeleteSymptom: (Long) -> Unit = {},
+    onInspectSymptomInStrip: (SymptomEntry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
 
     val scrollState = rememberScrollState()
     var inspectedSnapshot by remember { mutableStateOf<ArrhythmiaSnapshot?>(null) }
+    var editingSymptom by remember { mutableStateOf<SymptomEntry?>(null) }
+    var showAddSymptomDialog by remember { mutableStateOf(false) }
 
     if (inspectedSnapshot != null) {
         ArrhythmiaSnapshotInspectorDialog(
@@ -93,6 +104,31 @@ fun HolterReportView(
             onExportPdf = onExportSnapshotPdf,
             onSavePdf = onSaveSnapshotPdf,
             onOpenInFullStrip = onInspectFullStrip
+        )
+    }
+
+    if (editingSymptom != null) {
+        val target = editingSymptom!!
+        SymptomEditorDialog(
+            initialEntry = target,
+            onSave = { tag, notes, severity, ts ->
+                onUpdateSymptom(target, tag, notes, severity, ts)
+                editingSymptom = null
+            },
+            onDismiss = { editingSymptom = null }
+        )
+    }
+
+    if (showAddSymptomDialog) {
+        val defaultTs = report?.endTimestampMs?.takeIf { it > 0L } ?: System.currentTimeMillis()
+        SymptomEditorDialog(
+            initialEntry = null,
+            defaultTimestampMs = defaultTs,
+            onSave = { tag, notes, severity, ts ->
+                onAddBackDatedSymptom(tag, notes, severity, ts)
+                showAddSymptomDialog = false
+            },
+            onDismiss = { showAddSymptomDialog = false }
         )
     }
 
@@ -126,13 +162,13 @@ fun HolterReportView(
                 Spacer(modifier = Modifier.width(4.dp))
                 Column {
                     Text(
-                        text = "Clinical Holter Report",
+                        text = "Holter Report",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = ClinicalTextPrimary
                     )
                     Text(
-                        text = report?.sessionTitle ?: "100% Real Telemetry Summary",
+                        text = report?.sessionTitle ?: "Automated Summary — Not clinician-reviewed",
                         fontSize = 12.sp,
                         color = ClinicalTextSecondary
                     )
@@ -151,6 +187,31 @@ fun HolterReportView(
                     tint = MedicalTeal
                 )
             }
+        }
+
+        // Prominent Not Clinician-Reviewed Disclaimer Banner
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MedicalOrange.copy(alpha = 0.12f))
+                .border(BorderStroke(1.dp, MedicalOrange.copy(alpha = 0.45f)), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("banner_not_clinician_reviewed"),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = "Not clinician-reviewed",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = MedicalOrange
+            )
+            Text(
+                text = "Automated single-lead report. Intervals are estimates and ST values are trend only. Review with a qualified clinician before making medical decisions.",
+                fontSize = 11.sp,
+                color = ClinicalTextPrimary,
+                lineHeight = 15.sp
+            )
         }
 
         // Prominent PDF Export Actions
@@ -220,6 +281,13 @@ fun HolterReportView(
                     )
                 }
             }
+            SymptomDiaryReportSection(
+                symptoms = symptoms,
+                onAddClick = { showAddSymptomDialog = true },
+                onEdit = { editingSymptom = it },
+                onDelete = onDeleteSymptom,
+                onInspectStrip = onInspectSymptomInStrip
+            )
             return@Column
         }
 
@@ -229,6 +297,18 @@ fun HolterReportView(
         val durM = (report.durationSeconds % 3600) / 60
         val durS = report.durationSeconds % 60
         val durStr = String.format(Locale.US, "%02dh %02dm %02ds", durH, durM, durS)
+
+        val recSec = report.recordedDurationSeconds.coerceAtLeast(report.durationSeconds)
+        val anaSec = report.analyzableDurationSeconds.coerceAtLeast(0L)
+        fun fmtHms(sec: Long): String {
+            val s = sec.coerceAtLeast(0L)
+            return String.format(Locale.US, "%02dh %02dm %02ds", s / 3600, (s % 3600) / 60, s % 60)
+        }
+        val gapDisplay = if (report.gapCount > 0 || report.totalGapDurationMs > 0L) {
+            "${report.gapCount} gap(s) · ${fmtHms(report.totalGapDurationMs / 1000L)}"
+        } else {
+            "0 gaps"
+        }
 
         // 1. Acquisition Overview Card
         Card(
@@ -250,7 +330,9 @@ fun HolterReportView(
                 HorizontalDivider(color = ClinicalBorder)
                 ReportKvRow("Start Time", if (report.startTimestampMs > 0L) dateFmt.format(Date(report.startTimestampMs)) else "N/A")
                 ReportKvRow("End Time", if (report.endTimestampMs > 0L) dateFmt.format(Date(report.endTimestampMs)) else "N/A")
-                ReportKvRow("Analyzed Duration", if (report.durationSeconds > 0L) durStr else "-", MedicalTeal)
+                ReportKvRow("Recorded Time", if (recSec > 0L) fmtHms(recSec) else "-")
+                ReportKvRow("Analyzable Time", if (anaSec > 0L) fmtHms(anaSec) else durStr, MedicalTeal)
+                ReportKvRow("Signal Gaps", gapDisplay, if (report.gapCount > 0) MedicalOrange else MedicalGreen)
                 ReportKvRow("Total Cardiac Cycles", "${report.totalBeats} beats @ ${report.sampleRateHz.toInt()} Hz")
                 ReportKvRow(
                     "Skin Contact / Clean Trace",
@@ -269,14 +351,6 @@ fun HolterReportView(
                         report.totalBeats == 0 && report.cleanSignalPercent == 0f -> ClinicalTextSecondary
                         report.leadOffEpisodes > 0 -> MedicalOrange
                         else -> MedicalGreen
-                    }
-                )
-                ReportKvRow(
-                    "24h Ectopy Extrapolation",
-                    if (report.durationSeconds >= 60L && report.totalBeats > 0) {
-                        "${report.extrapolationPer24h} ectopies / 24h"
-                    } else {
-                        "Data unavailable"
                     }
                 )
             }
@@ -377,24 +451,24 @@ fun HolterReportView(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "ECG Intervals, ST-Segment & HRV Metrics",
+                        text = "Interval Estimates, ST Trend & HRV Metrics",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = MedicalNavy
                     )
                     HorizontalDivider(color = ClinicalBorder)
                     if (wRes != null && wRes.qrsDurationMs > 0f) {
-                        ReportKvRow("QRS / PR Interval", String.format(Locale.US, "%.0f ms / %.0f ms", wRes.qrsDurationMs, wRes.prIntervalMs))
+                        ReportKvRow("QRS / PR Interval (est.)", String.format(Locale.US, "~%.0f ms / ~%.0f ms", wRes.qrsDurationMs, wRes.prIntervalMs))
                         ReportKvRow(
-                            "QT / QTc (Bazett)",
+                            "QT / QTc Bazett (est.)",
                             String.format(
                                 Locale.US,
-                                "%.0f ms / %s",
+                                "~%.0f ms / %s",
                                 wRes.qtIntervalMs,
-                                if (wRes.qtcBazettMs > 0f) String.format(Locale.US, "%.0f ms", wRes.qtcBazettMs) else "N/A"
+                                if (wRes.qtcBazettMs > 0f) String.format(Locale.US, "~%.0f ms", wRes.qtcBazettMs) else "N/A"
                             )
                         )
-                        ReportKvRow("ST / ST80 Level", String.format(Locale.US, "%.0f µV / %.0f µV", wRes.stLevelMicrovolts, wRes.st80Microvolts))
+                        ReportKvRow("ST60 / ST80 (trend only)", String.format(Locale.US, "%.0f µV / %.0f µV", wRes.stLevelMicrovolts, wRes.st80Microvolts))
                     }
                     if (hrv != null && hrv.sdnnMs > 0f) {
                         ReportKvRow("SDNN / RMSSD", String.format(Locale.US, "%.1f ms / %.1f ms", hrv.sdnnMs, hrv.rmssdMs))
@@ -457,7 +531,7 @@ fun HolterReportView(
                         TableCell("PAC", Color.White, 0.65f, bold = true)
                         TableCell("SVT", Color.White, 0.6f, bold = true)
                     }
-                    report.hourlyStats.take(24).forEachIndexed { idx, row ->
+                    report.hourlyStats.take(48).forEachIndexed { idx, row ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -505,7 +579,16 @@ fun HolterReportView(
             }
         }
 
-        // 7. Key Captured Lead Snapshots
+        // 7. Patient Symptom Diary & Correlated ECG Strips
+        SymptomDiaryReportSection(
+            symptoms = symptoms,
+            onAddClick = { showAddSymptomDialog = true },
+            onEdit = { editingSymptom = it },
+            onDelete = onDeleteSymptom,
+            onInspectStrip = onInspectSymptomInStrip
+        )
+
+        // 8. Key Captured Lead Snapshots
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -520,7 +603,7 @@ fun HolterReportView(
             OutlinedButton(
                 onClick = onViewAllSnapshots,
                 modifier = Modifier
-                    .height(40.dp)
+                    .height(48.dp)
                     .testTag("btn_holter_view_all_snapshots")
             ) {
                 Text("View All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -533,6 +616,134 @@ fun HolterReportView(
                 onInspect = { inspectedSnapshot = snap },
                 onExportPdf = { onExportSnapshotPdf(snap) }
             )
+        }
+    }
+}
+
+@Composable
+private fun SymptomDiaryReportSection(
+    symptoms: List<SymptomEntry>,
+    onAddClick: () -> Unit,
+    onEdit: (SymptomEntry) -> Unit,
+    onDelete: (Long) -> Unit,
+    onInspectStrip: (SymptomEntry) -> Unit
+) {
+    val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("section_holter_symptoms"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+        border = BorderStroke(1.dp, ClinicalBorder)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Patient Symptom Diary (${symptoms.size})",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MedicalNavy
+                    )
+                    Text(
+                        text = "Separate from PAC/PVC/SVT counts",
+                        fontSize = 11.sp,
+                        color = ClinicalTextSecondary
+                    )
+                }
+                OutlinedButton(
+                    onClick = onAddClick,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("btn_report_add_symptom")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Mark / Back-date", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (symptoms.isEmpty()) {
+                Text(
+                    text = "No patient symptoms marked for this session. Use one-tap MARK on Live ECG or tap Mark / Back-date to log an earlier symptom.",
+                    fontSize = 12.sp,
+                    color = ClinicalTextSecondary,
+                    lineHeight = 17.sp
+                )
+            } else {
+                // Tabular overview
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MedicalNavy)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    TableCell("Time", Color.White, 0.95f, bold = true)
+                    TableCell("Symptom", Color.White, 1.3f, bold = true)
+                    TableCell("HR", Color.White, 0.55f, bold = true)
+                    TableCell("Severity / Notes", Color.White, 1.2f, bold = true)
+                }
+                symptoms.forEachIndexed { idx, s ->
+                    val timeLabel = timeFmt.format(Date(s.timestampMs)) + if (s.isBackDated) " *" else ""
+                    val detailLabel = buildString {
+                        if (s.severity.isNotBlank()) append(s.severity)
+                        if (s.notes.isNotBlank()) {
+                            if (isNotEmpty()) append(" • ")
+                            append(s.notes)
+                        }
+                        if (isEmpty()) append("-")
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (idx % 2 == 1) ClinicalCardBg else Color.Transparent)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        TableCell(timeLabel, ClinicalTextPrimary, 0.95f)
+                        TableCell(s.tag.ifBlank { "Marked" }, ClinicalTextPrimary, 1.3f, bold = true)
+                        TableCell(if (s.heartRateBpm > 0) "${s.heartRateBpm}" else "-", MedicalTeal, 0.55f)
+                        TableCell(detailLabel, ClinicalTextSecondary, 1.2f)
+                    }
+                }
+                if (symptoms.any { it.isBackDated }) {
+                    Text(
+                        text = "* Back-dated entry (logged after the event occurred).",
+                        fontSize = 10.sp,
+                        color = MedicalOrange
+                    )
+                }
+
+                HorizontalDivider(color = ClinicalBorder)
+
+                Text(
+                    text = "Correlated ECG Strips",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ClinicalTextPrimary
+                )
+                symptoms.forEach { entry ->
+                    SymptomRowCard(
+                        entry = entry,
+                        onEdit = { onEdit(entry) },
+                        onDelete = { onDelete(entry.id) },
+                        onInspectStrip = { onInspectStrip(entry) }
+                    )
+                }
+            }
         }
     }
 }

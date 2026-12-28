@@ -7,10 +7,17 @@ import android.graphics.RectF
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.FileProvider
+import com.example.data.EcgRepository
+import com.example.data.HolterChunkCodec
+import com.example.data.RecordingSessionEntity
 import com.example.model.ArrhythmiaSnapshot
+import com.example.model.BeatAnnotation
 import com.example.model.BeatType
 import com.example.model.HolterReportSummary
+import com.example.model.HourlyHolterStat
+import com.example.model.RhythmEventType
 import com.example.model.StSegmentPoint
+import com.example.model.SymptomEntry
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -118,24 +125,171 @@ object HolterPdfExporter {
         return file
     }
 
+    suspend fun exportHolterReportPdfPaged(
+        context: Context,
+        repository: EcgRepository,
+        session: RecordingSessionEntity,
+        summary: HolterReportSummary
+    ): File {
+        val resolvedSnapshots = if (summary.keySnapshots.isNotEmpty()) {
+            summary.keySnapshots
+        } else {
+            val priorityTypes = listOf(
+                RhythmEventType.VEB_RUN.name,
+                RhythmEventType.TACHYCARDIA.name,
+                RhythmEventType.NSVT.name,
+                RhythmEventType.NS_SVT.name,
+                RhythmEventType.VEB_TRIPLET.name,
+                RhythmEventType.VEB_COUPLET.name,
+                RhythmEventType.AIVR.name,
+                RhythmEventType.AFIB_SUSPECT.name,
+                RhythmEventType.PAUSE.name,
+                RhythmEventType.BIGEMINY.name,
+                RhythmEventType.TRIGEMINY.name,
+                RhythmEventType.SVEB_RUN.name,
+                RhythmEventType.PVC_ISOLATED.name,
+                RhythmEventType.PAC_ISOLATED.name
+            )
+            val topLogs = repository.getTopLogsByTypes(session.sessionId, priorityTypes, 12)
+            val built = ArrayList<ArrhythmiaSnapshot>(topLogs.size)
+            for (log in topLogs) {
+                val winStart = log.timestampMs - 3000L
+                val winEnd = log.timestampMs + 3000L
+                val samples = repository.getEcgSamplesInRange(session.sessionId, winStart, winEnd)
+                if (samples.isEmpty()) continue
+                val beatEntities = repository.getBeatsInRange(session.sessionId, winStart, winEnd)
+                val anns = beatEntities.mapNotNull { b ->
+                    val bType = BeatType.entries.firstOrNull { it.name == b.beatType } ?: return@mapNotNull null
+                    BeatAnnotation(
+                        sampleIndex = 0,
+                        timestampMs = b.timestampMs,
+                        beatType = bType,
+                        rrIntervalMs = b.rrIntervalMs,
+                        qrsWidthMs = b.qrsWidthMs,
+                        stElevationMv = b.stElevationMv,
+                        rAmplitudeMv = b.rAmplitudeMv,
+                        isCouplet = b.isCouplet,
+                        isTriplet = b.isTriplet,
+                        isBigeminy = b.isBigeminy,
+                        isTrigeminy = b.isTrigeminy
+                    )
+                }
+                val rType = RhythmEventType.entries.firstOrNull { it.name == log.eventType } ?: RhythmEventType.PVC_ISOLATED
+                built.add(
+                    ArrhythmiaSnapshot(
+                        id = "pdf_log_${log.id}",
+                        type = rType,
+                        title = rType.title,
+                        details = log.description,
+                        eventTimestampMs = log.timestampMs,
+                        endTimestampMs = log.timestampMs,
+                        durationSeconds = 6f,
+                        windowStartMs = samples.first().timestampMs,
+                        sampleRateHz = session.sampleRateHz.coerceAtLeast(1f),
+                        leadSamplesMv = FloatArray(samples.size) { samples[it].filteredMv },
+                        beatMarkersInSnippet = anns,
+                        heartRateBpm = log.hrBpm,
+                        qrsWidthMs = anns.firstOrNull { abs(it.timestampMs - log.timestampMs) < 300L }?.qrsWidthMs ?: 0f,
+                        rrIntervalMs = log.rrIntervalMs,
+                        couplingRatioPercent = 0,
+                        compensatoryPauseMs = 0f
+                    )
+                )
+            }
+            built
+        }
+        val resolvedSymptoms = if (summary.symptoms.isNotEmpty()) {
+            summary.symptoms
+        } else {
+            val loaded = ArrayList<SymptomEntry>()
+            repository.forEachSymptomPage(session.sessionId, pageSize = 50) { page ->
+                for (entity in page) {
+                    var samples = if (entity.ecgSnippetPayload.isNotEmpty()) {
+                        HolterChunkCodec.decodeEcg(entity.ecgSnippetPayload)
+                    } else emptyList()
+                    var winStart = entity.windowStartMs
+                    if (samples.isEmpty()) {
+                        samples = repository.getEcgSamplesInRange(
+                            session.sessionId,
+                            entity.timestampMs - 3000L,
+                            entity.timestampMs + 3000L
+                        )
+                        if (samples.isNotEmpty()) winStart = samples.first().timestampMs
+                    }
+                    loaded.add(
+                        SymptomEntry(
+                            id = entity.id,
+                            sessionId = entity.sessionId,
+                            timestampMs = entity.timestampMs,
+                            markedAtMs = entity.markedAtMs,
+                            tag = entity.tag,
+                            notes = entity.notes,
+                            severity = entity.severity,
+                            heartRateBpm = entity.heartRateBpm,
+                            windowStartMs = winStart,
+                            sampleRateHz = entity.sampleRateHz.coerceAtLeast(1f),
+                            leadSamplesMv = FloatArray(samples.size) { samples[it].filteredMv }
+                        )
+                    )
+                }
+            }
+            loaded
+        }
+
+        val pagedSummary = if (resolvedSnapshots === summary.keySnapshots && resolvedSymptoms === summary.symptoms) {
+            summary
+        } else {
+            summary.copy(keySnapshots = resolvedSnapshots, symptoms = resolvedSymptoms)
+        }
+        return exportHolterReportPdf(context, pagedSummary)
+    }
+
     fun exportHolterReportPdf(context: Context, summary: HolterReportSummary): File {
         val doc = VectorPdfDocument(PAGE_WIDTH, PAGE_HEIGHT)
+        val extraTableRows = (summary.hourlyStats.size - 16).coerceAtLeast(0)
+        val extraTablePages = if (extraTableRows > 0) ((extraTableRows + 29) / 30) else 0
+        val symptomTablePages = if (summary.symptoms.isEmpty()) 0 else ((summary.symptoms.size + 23) / 24)
+        val symptomStripPages = if (summary.symptoms.isEmpty()) 0 else ((summary.symptoms.size + 2) / 3)
         val totalStripPages = if (summary.keySnapshots.isEmpty()) 0 else ((summary.keySnapshots.size + 2) / 3)
-        val totalPages = 2 + totalStripPages
+        val totalPages = 2 + extraTablePages + symptomTablePages + symptomStripPages + totalStripPages
 
         // PAGE 1: Executive Summary
         val p1 = doc.startPage()
         drawHolterSummaryPage(p1, summary, 1, totalPages)
 
-        // PAGE 2: Heart Rate Trend, Separate ST Segment Trend & Interval Table
+        // PAGE 2: Heart Rate Trend, Separate ST Segment Trend & Interval Table (first 16 rows)
         val p2 = doc.startPage()
         drawHolterTrendAndTablePage(p2, summary, 2, totalPages)
 
-        // PAGE 3+: Representative Arrhythmia Lead Strip Snapshots (up to 3 per page)
+        var nextPageNum = 3
+
+        // Optional overflow table pages for 24-48 h hourly breakdowns
+        if (extraTableRows > 0) {
+            val remaining = summary.hourlyStats.drop(16)
+            remaining.chunked(30).forEach { chunk ->
+                val pMore = doc.startPage()
+                drawHourlyOverflowPage(pMore, summary.sessionTitle, chunk, nextPageNum++, totalPages)
+            }
+        }
+
+        // Patient Symptom Diary Table pages (separate from PAC/PVC counts)
+        if (summary.symptoms.isNotEmpty()) {
+            summary.symptoms.chunked(24).forEach { chunk ->
+                val pSymTable = doc.startPage()
+                drawSymptomTablePage(pSymTable, summary.sessionTitle, chunk, nextPageNum++, totalPages)
+            }
+            // Symptom-correlated calibrated ECG strip pages (up to 3 per page)
+            summary.symptoms.chunked(3).forEach { chunk ->
+                val pSymStrips = doc.startPage()
+                drawSymptomStripsPage(pSymStrips, chunk, nextPageNum++, totalPages)
+            }
+        }
+
+        // Representative Arrhythmia Lead Strip Snapshots (up to 3 per page)
         if (summary.keySnapshots.isNotEmpty()) {
-            summary.keySnapshots.chunked(3).forEachIndexed { idx, chunk ->
+            summary.keySnapshots.chunked(3).forEach { chunk ->
                 val pStrip = doc.startPage()
-                drawHolterStripsPage(pStrip, chunk, 3 + idx, totalPages)
+                drawHolterStripsPage(pStrip, chunk, nextPageNum++, totalPages)
             }
         }
 
@@ -154,31 +308,40 @@ object HolterPdfExporter {
             page = page,
             title = "AMBULATORY HOLTER ECG REPORT",
             subtitle = "${summary.sessionTitle} | Polar H10 Single Chest Lead (${summary.sampleRateHz.toInt()} Hz)",
-            rightBadge = "CLINICAL HOLTER"
+            rightBadge = "NOT CLINICIAN-REVIEWED"
         )
 
-        var y = 92f
-        val durH = summary.durationSeconds / 3600
-        val durM = (summary.durationSeconds % 3600) / 60
-        val durS = summary.durationSeconds % 60
-        val durStr = String.format(Locale.US, "%02dh %02dm %02ds", durH, durM, durS)
+        var y = 90f
+        fun fmtHms(sec: Long): String {
+            val s = sec.coerceAtLeast(0L)
+            return String.format(Locale.US, "%02dh %02dm %02ds", s / 3600, (s % 3600) / 60, s % 60)
+        }
+        val recSec = summary.recordedDurationSeconds.coerceAtLeast(summary.durationSeconds)
+        val anaSec = summary.analyzableDurationSeconds.coerceAtLeast(0L)
+        val gapStr = if (summary.gapCount > 0 || summary.totalGapDurationMs > 0L) {
+            "${summary.gapCount} (${fmtHms(summary.totalGapDurationMs / 1000L)})"
+        } else {
+            "0 (00h 00m 00s)"
+        }
 
-        y = drawSectionBox(page, y, 88f, "Recording, Acquisition & Signal Quality") { top ->
+        y = drawSectionBox(page, y, 102f, "Recording, Acquisition & Signal Quality") { top ->
             val col1 = MARGIN + 12f
             val col2 = MARGIN + 275f
-            drawKeyValue(page, col1, top + 25f, "Start Time:", if (summary.startTimestampMs > 0L) dateFmt.format(Date(summary.startTimestampMs)) else "N/A", TEXT_DARK)
-            drawKeyValue(page, col2, top + 25f, "End Time:", if (summary.endTimestampMs > 0L) dateFmt.format(Date(summary.endTimestampMs)) else "N/A", TEXT_DARK)
-            drawKeyValue(page, col1, top + 42f, "Analyzed Duration:", if (summary.durationSeconds > 0L) durStr else "-", TEAL)
-            drawKeyValue(page, col2, top + 42f, "Total Clean Beats:", "${summary.totalBeats}", TEXT_DARK)
+            drawKeyValue(page, col1, top + 24f, "Start Time:", if (summary.startTimestampMs > 0L) dateFmt.format(Date(summary.startTimestampMs)) else "N/A", TEXT_DARK)
+            drawKeyValue(page, col2, top + 24f, "End Time:", if (summary.endTimestampMs > 0L) dateFmt.format(Date(summary.endTimestampMs)) else "N/A", TEXT_DARK)
+            drawKeyValue(page, col1, top + 40f, "Recorded Duration:", if (recSec > 0L) fmtHms(recSec) else "-", TEXT_DARK)
+            drawKeyValue(page, col2, top + 40f, "Analyzable Duration:", if (anaSec > 0L) fmtHms(anaSec) else "-", TEAL)
+            drawKeyValue(page, col1, top + 56f, "Signal Gaps:", gapStr, if (summary.gapCount > 0) AMBER else TEXT_DARK)
+            drawKeyValue(page, col2, top + 56f, "Total Clean Beats:", "${summary.totalBeats}", TEXT_DARK)
             drawKeyValue(
-                page, col1, top + 59f, "24h Ectopy Extrap:",
-                if (summary.totalBeats > 0 && summary.durationSeconds >= 60L) "${summary.extrapolationPer24h} / 24h" else "Data unavailable",
-                TEXT_DARK
+                page, col1, top + 72f, "Review Status:",
+                "Not clinician-reviewed",
+                AMBER
             )
-            drawKeyValue(page, col2, top + 59f, "Bandpass Filter:", "0.5 - 40 Hz (130 Hz)", TEXT_MUTED)
+            drawKeyValue(page, col2, top + 72f, "Bandpass Filter:", "0.5 - 40 Hz (${summary.sampleRateHz.toInt()} Hz)", TEXT_MUTED)
             val hasQualityData = summary.totalBeats > 0 || summary.cleanSignalPercent > 0f || summary.leadOffEpisodes > 0 || summary.artifactEpisodes > 0
             drawKeyValue(
-                page, col1, top + 76f, "Skin Contact Quality:",
+                page, col1, top + 88f, "Skin Contact Quality:",
                 if (hasQualityData) String.format(Locale.US, "%.1f%% clean", summary.cleanSignalPercent) else "Data unavailable",
                 when {
                     !hasQualityData -> TEXT_MUTED
@@ -187,7 +350,7 @@ object HolterPdfExporter {
                 }
             )
             drawKeyValue(
-                page, col2, top + 76f, "Lead-Off / Artifacts:",
+                page, col2, top + 88f, "Lead-Off / Artifacts:",
                 if (hasQualityData) "${summary.leadOffEpisodes} contact-loss / ${summary.artifactEpisodes} artifact" else "Data unavailable",
                 if (summary.leadOffEpisodes > 0) RED else TEXT_DARK
             )
@@ -238,11 +401,11 @@ object HolterPdfExporter {
 
         val wRes = summary.waveAnalysis
         val hrv = summary.hrvResult
-        drawCardRect(page, rightRect2, "ECG Intervals, ST & HRV") { top ->
+        drawCardRect(page, rightRect2, "Interval Estimates, ST Trend & HRV") { top ->
             val x = rightRect2.left + 10f
-            drawKeyValue(page, x, top + 26f, "QRS / PR:", if (wRes != null && wRes.qrsDurationMs > 0) String.format(Locale.US, "%.0f ms / %.0f ms", wRes.qrsDurationMs, wRes.prIntervalMs) else "-", TEXT_DARK)
-            drawKeyValue(page, x, top + 44f, "QT / QTc (Bazett):", if (wRes != null && wRes.qtIntervalMs > 0) String.format(Locale.US, "%.0f ms / %s", wRes.qtIntervalMs, if (wRes.qtcBazettMs > 0f) String.format(Locale.US, "%.0f ms", wRes.qtcBazettMs) else "N/A") else "-", TEXT_DARK)
-            drawKeyValue(page, x, top + 62f, "ST60 / ST80:", if (wRes != null && wRes.qrsDurationMs > 0) String.format(Locale.US, "%+.0f uV / %+.0f uV", wRes.stLevelMicrovolts, wRes.st80Microvolts) else "-", if (wRes != null && abs(wRes.stLevelMicrovolts) >= 100f) RED else TEXT_DARK)
+            drawKeyValue(page, x, top + 26f, "QRS / PR (est.):", if (wRes != null && wRes.qrsDurationMs > 0) String.format(Locale.US, "~%.0f ms / ~%.0f ms", wRes.qrsDurationMs, wRes.prIntervalMs) else "-", TEXT_DARK)
+            drawKeyValue(page, x, top + 44f, "QT / QTc (est.):", if (wRes != null && wRes.qtIntervalMs > 0) String.format(Locale.US, "~%.0f ms / %s", wRes.qtIntervalMs, if (wRes.qtcBazettMs > 0f) String.format(Locale.US, "~%.0f ms", wRes.qtcBazettMs) else "N/A") else "-", TEXT_DARK)
+            drawKeyValue(page, x, top + 62f, "ST60 / ST80 (trend):", if (wRes != null && wRes.qrsDurationMs > 0) String.format(Locale.US, "%+.0f uV / %+.0f uV", wRes.stLevelMicrovolts, wRes.st80Microvolts) else "-", if (wRes != null && abs(wRes.stLevelMicrovolts) >= 100f) RED else TEXT_DARK)
             drawKeyValue(page, x, top + 80f, "SDNN / RMSSD:", if (hrv != null && hrv.sdnnMs > 0) String.format(Locale.US, "%.1f ms / %.1f ms", hrv.sdnnMs, hrv.rmssdMs) else "-", TEXT_DARK)
             drawKeyValue(page, x, top + 98f, "pNN50 / LnRMSSD:", if (hrv != null && hrv.sdnnMs > 0) String.format(Locale.US, "%.1f%% / %.2f", hrv.pnn50Percent, hrv.lnRmssd) else "-", TEXT_DARK)
             drawKeyValue(page, x, top + 116f, "Mean Resp. Rate:", if (hrv != null && hrv.averageRespiratoryRateBpm > 0) String.format(Locale.US, "%.1f brpm", hrv.averageRespiratoryRateBpm) else "N/A", TEXT_DARK)
@@ -280,7 +443,7 @@ object HolterPdfExporter {
         drawHrTrendChartPdf(page, chartRect, summary.hrHistory, summary.startTimestampMs, summary.endTimestampMs)
         y += 148f
 
-        page.drawText("ST-SEGMENT DEVIATION TREND (SEPARATE FROM ARRHYTHMIAS | +-250 uV)", MARGIN, y, 10f, bold = true, color = BLUE)
+        page.drawText("ST-SEGMENT TREND (TREND ONLY - NOT DIAGNOSTIC | +-250 uV)", MARGIN, y, 10f, bold = true, color = BLUE)
         y += 7f
 
         val stRect = RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + 115f)
@@ -302,38 +465,71 @@ object HolterPdfExporter {
         if (summary.hourlyStats.isEmpty()) {
             page.drawText("No interval beats available for tabulation.", MARGIN + 10f, y + 20f, 9f, bold = false, color = TEXT_DARK)
         } else {
-            summary.hourlyStats.take(18).forEachIndexed { rIdx, st ->
-                if (y > PAGE_HEIGHT - 55f) return@forEachIndexed
-                if (rIdx % 2 == 1) {
-                    page.fillRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 20f, CARD_BG)
-                }
-                page.drawLine(MARGIN, y + 20f, PAGE_WIDTH - MARGIN, y + 20f, BORDER_GRAY, 0.7f)
-
-                val cols = listOf(
-                    st.intervalLabel,
-                    "${st.totalBeats}",
-                    if (st.minHr > 0) "${st.minHr}" else "-",
-                    if (st.meanHr > 0) "${st.meanHr}" else "-",
-                    if (st.maxHr > 0) "${st.maxHr}" else "-",
-                    "${st.pvcCount}",
-                    "${st.pacCount}",
-                    "${st.svtCount}",
-                    "${st.pauseCount}"
-                )
-                cols.forEachIndexed { cIdx, text ->
-                    val cellColor = when {
-                        cIdx == 5 && st.pvcCount > 0 -> RED
-                        cIdx == 6 && st.pacCount > 0 -> AMBER
-                        cIdx == 7 && st.svtCount > 0 -> RED
-                        else -> TEXT_DARK
-                    }
-                    page.drawText(text, MARGIN + colOffsets[cIdx], y + 14f, 9f, bold = false, color = cellColor)
-                }
-                y += 20f
-            }
+            drawHourlyRows(page, summary.hourlyStats.take(16), y, colOffsets)
         }
 
         drawFooter(page, pageNum, totalPages)
+    }
+
+    private fun drawHourlyOverflowPage(
+        page: PdfPageBuilder,
+        sessionTitle: String,
+        rows: List<HourlyHolterStat>,
+        pageNum: Int,
+        totalPages: Int
+    ) {
+        drawReportHeader(
+            page = page,
+            title = "HOURLY RHYTHM & ECTOPY BREAKDOWN (CONT.)",
+            subtitle = sessionTitle,
+            rightBadge = "HOLTER PAGE $pageNum/$totalPages"
+        )
+        var y = 96f
+        page.fillRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 22f, NAVY)
+        val headers = listOf("Interval", "Beats", "Min", "Mean", "Max", "PVC", "PAC", "SVT", "Pause")
+        val colOffsets = floatArrayOf(6f, 110f, 165f, 215f, 265f, 320f, 370f, 420f, 470f)
+        headers.forEachIndexed { idx, h ->
+            page.drawText(h, MARGIN + colOffsets[idx], y + 15f, 9f, bold = true, color = Color.WHITE)
+        }
+        drawHourlyRows(page, rows, y + 22f, colOffsets)
+        drawFooter(page, pageNum, totalPages)
+    }
+
+    private fun drawHourlyRows(
+        page: PdfPageBuilder,
+        rows: List<HourlyHolterStat>,
+        startY: Float,
+        colOffsets: FloatArray
+    ) {
+        var y = startY
+        rows.forEachIndexed { rIdx, st ->
+            if (y > PAGE_HEIGHT - 55f) return@forEachIndexed
+            if (rIdx % 2 == 1) {
+                page.fillRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 20f, CARD_BG)
+            }
+            page.drawLine(MARGIN, y + 20f, PAGE_WIDTH - MARGIN, y + 20f, BORDER_GRAY, 0.7f)
+            val cols = listOf(
+                st.intervalLabel,
+                "${st.totalBeats}",
+                if (st.minHr > 0) "${st.minHr}" else "-",
+                if (st.meanHr > 0) "${st.meanHr}" else "-",
+                if (st.maxHr > 0) "${st.maxHr}" else "-",
+                "${st.pvcCount}",
+                "${st.pacCount}",
+                "${st.svtCount}",
+                "${st.pauseCount}"
+            )
+            cols.forEachIndexed { cIdx, text ->
+                val cellColor = when {
+                    cIdx == 5 && st.pvcCount > 0 -> RED
+                    cIdx == 6 && st.pacCount > 0 -> AMBER
+                    cIdx == 7 && st.svtCount > 0 -> RED
+                    else -> TEXT_DARK
+                }
+                page.drawText(text, MARGIN + colOffsets[cIdx], y + 14f, 9f, bold = false, color = cellColor)
+            }
+            y += 20f
+        }
     }
 
     private fun drawHolterStripsPage(
@@ -369,6 +565,120 @@ object HolterPdfExporter {
             y += 205f
         }
 
+        drawFooter(page, pageNum, totalPages)
+    }
+
+    private fun drawSymptomTablePage(
+        page: PdfPageBuilder,
+        sessionTitle: String,
+        rows: List<SymptomEntry>,
+        pageNum: Int,
+        totalPages: Int
+    ) {
+        drawReportHeader(
+            page = page,
+            title = "PATIENT SYMPTOM DIARY",
+            subtitle = "$sessionTitle | Recorded separately from PAC/PVC/SVT counts",
+            rightBadge = "HOLTER PAGE $pageNum/$totalPages"
+        )
+        val dateTimeFmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
+        var y = 96f
+        page.fillRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 22f, NAVY)
+        val headers = listOf("Time", "Symptom", "HR", "Severity", "Notes")
+        val colOffsets = floatArrayOf(6f, 112f, 232f, 278f, 336f)
+        headers.forEachIndexed { idx, h ->
+            page.drawText(h, MARGIN + colOffsets[idx], y + 15f, 9f, bold = true, color = Color.WHITE)
+        }
+        y += 22f
+        rows.forEachIndexed { idx, s ->
+            if (y > PAGE_HEIGHT - 60f) return@forEachIndexed
+            if (idx % 2 == 1) {
+                page.fillRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 24f, CARD_BG)
+            }
+            page.drawLine(MARGIN, y + 24f, PAGE_WIDTH - MARGIN, y + 24f, BORDER_GRAY, 0.7f)
+            val timeStr = dateTimeFmt.format(Date(s.timestampMs)) + if (s.isBackDated) " *" else ""
+            val hrStr = if (s.heartRateBpm > 0) "${s.heartRateBpm}" else "-"
+            val sevStr = s.severity.ifBlank { "-" }
+            val noteStr = s.notes.ifBlank { "-" }.take(38)
+            val tagStr = s.tag.ifBlank { "Marked Symptom" }.take(22)
+
+            page.drawText(timeStr, MARGIN + colOffsets[0], y + 15f, 8.2f, bold = false, color = TEXT_DARK)
+            page.drawText(tagStr, MARGIN + colOffsets[1], y + 15f, 8.5f, bold = true, color = TEXT_DARK)
+            page.drawText(hrStr, MARGIN + colOffsets[2], y + 15f, 8.5f, bold = false, color = TEAL)
+            val sevColor = when (s.severity) {
+                "Severe" -> RED
+                "Moderate" -> AMBER
+                else -> TEXT_DARK
+            }
+            page.drawText(sevStr, MARGIN + colOffsets[3], y + 15f, 8.2f, bold = s.severity == "Severe", color = sevColor)
+            page.drawText(noteStr, MARGIN + colOffsets[4], y + 15f, 8.0f, bold = false, color = TEXT_MUTED)
+            y += 24f
+        }
+        if (rows.any { it.isBackDated }) {
+            page.drawText("* Back-dated entry (logged after the symptom occurred).", MARGIN, y + 16f, 8f, bold = false, color = AMBER)
+        }
+        drawFooter(page, pageNum, totalPages)
+    }
+
+    private fun drawSymptomStripsPage(
+        page: PdfPageBuilder,
+        entries: List<SymptomEntry>,
+        pageNum: Int,
+        totalPages: Int
+    ) {
+        drawReportHeader(
+            page = page,
+            title = "PATIENT SYMPTOM ECG STRIPS",
+            subtitle = "Correlated Lead II / Polar H10 Strips | 25 mm/s | 10 mm/mV",
+            rightBadge = "HOLTER PAGE $pageNum/$totalPages"
+        )
+        var y = 94f
+        val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+        entries.forEach { entry ->
+            val bdMarker = if (entry.isBackDated) " (Back-dated)" else ""
+            val sevPart = if (entry.severity.isNotBlank()) " | ${entry.severity}" else ""
+            val headerStr = "${entry.tag.ifBlank { "Patient Symptom" }}$bdMarker | ${timeFmt.format(Date(entry.timestampMs))} | HR: ${if (entry.heartRateBpm > 0) "${entry.heartRateBpm} bpm" else "-"}$sevPart"
+            page.drawText(headerStr, MARGIN, y, 9.2f, bold = true, color = NAVY)
+            y += 11f
+            val subText = if (entry.notes.isNotBlank()) entry.notes else "Patient-marked symptom (excluded from PAC/PVC/SVT counts)"
+            page.drawText(subText, MARGIN, y, 8.2f, bold = false, color = TEXT_MUTED)
+            y += 6f
+
+            val stripRect = RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + 185f)
+            if (entry.leadSamplesMv.isNotEmpty()) {
+                val snap = ArrhythmiaSnapshot(
+                    id = "pdf_sym_${entry.id}",
+                    type = RhythmEventType.SYMPTOM_EVENT,
+                    title = entry.tag.ifBlank { "Patient Symptom" },
+                    details = entry.notes,
+                    eventTimestampMs = entry.timestampMs,
+                    endTimestampMs = entry.timestampMs,
+                    durationSeconds = entry.leadSamplesMv.size / entry.sampleRateHz.coerceAtLeast(1f),
+                    windowStartMs = if (entry.windowStartMs > 0L) entry.windowStartMs else entry.timestampMs - 3000L,
+                    sampleRateHz = entry.sampleRateHz.coerceAtLeast(1f),
+                    leadSamplesMv = entry.leadSamplesMv,
+                    beatMarkersInSnippet = entry.beatMarkersInSnippet,
+                    heartRateBpm = entry.heartRateBpm,
+                    qrsWidthMs = 0f,
+                    rrIntervalMs = if (entry.heartRateBpm > 0) 60000f / entry.heartRateBpm else 0f,
+                    couplingRatioPercent = 0,
+                    compensatoryPauseMs = 0f
+                )
+                drawCalibratedEcgStrip(page, stripRect, snap, 0, snap.leadSamplesMv.size)
+            } else {
+                page.fillRect(stripRect.left, stripRect.top, stripRect.right, stripRect.bottom, CARD_BG)
+                page.strokeRect(stripRect.left, stripRect.top, stripRect.right, stripRect.bottom, BORDER_GRAY, 0.9f)
+                page.drawText(
+                    "No ECG data recorded at this timestamp",
+                    stripRect.left + 16f,
+                    stripRect.top + stripRect.height() / 2f,
+                    9.5f,
+                    bold = false,
+                    color = TEXT_MUTED
+                )
+            }
+            y += 205f
+        }
         drawFooter(page, pageNum, totalPages)
     }
 
@@ -614,8 +924,8 @@ object HolterPdfExporter {
     private fun drawFooter(page: PdfPageBuilder, pageNum: Int, totalPages: Int) {
         val generatedStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
         page.drawText(
-            "Polar ECG Clinical Holter | Generated $generatedStr | For clinical review",
-            MARGIN, PAGE_HEIGHT - 16f, 8f, bold = false, color = TEXT_MUTED
+            "Polar ECG Holter | Generated $generatedStr | Not clinician-reviewed (estimates & trends only)",
+            MARGIN, PAGE_HEIGHT - 16f, 7.6f, bold = false, color = TEXT_MUTED
         )
         page.drawRightAlignedText("Page $pageNum of $totalPages", PAGE_WIDTH - MARGIN, PAGE_HEIGHT - 16f, 8f, bold = false, color = TEXT_MUTED)
     }

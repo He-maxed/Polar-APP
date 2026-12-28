@@ -96,12 +96,18 @@ fun WaveAnalysisView(
                 Spacer(modifier = Modifier.width(4.dp))
             }
             Text(
-                text = "Detailed Wave Analysis",
+                text = "Wave Interval Estimates",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = ClinicalTextPrimary
             )
         }
+        Text(
+            text = "Single-lead interval values are automated estimates and ST values are trend only — not diagnostic.",
+            fontSize = 12.sp,
+            color = ClinicalTextSecondary,
+            modifier = Modifier.testTag("label_intervals_estimate")
+        )
         // Superimposed Waveform Plot Card (Screenshot 8)
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -164,7 +170,7 @@ fun WaveAnalysisView(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Wave analysis",
+                        text = "Interval Estimates & ST Trend",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = ClinicalTextPrimary
@@ -333,7 +339,7 @@ private fun WaveTableRow(
         // Info Icon Button
         IconButton(
             onClick = onInfoClick,
-            modifier = Modifier.size(32.dp).testTag("btn_info_${item.name}")
+            modifier = Modifier.testTag("btn_info_${item.name}")
         ) {
             Icon(
                 imageVector = Icons.Default.Info,

@@ -64,6 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.geometry.Size
+import com.example.data.GapRecordEntity
+import com.example.dsp.BeatClassifier
 import com.example.model.BeatAnnotation
 import com.example.model.BeatType
 import com.example.ui.DetailedEcgViewState
@@ -103,6 +106,8 @@ fun DetailStripView(
     onStepTime: (Float) -> Unit,
     onSelectHrZoom: (Int) -> Unit,
     onSetSixRowMode: (Boolean) -> Unit = {},
+    sampleTimestamps: LongArray = LongArray(0),
+    gaps: List<GapRecordEntity> = emptyList(),
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -289,6 +294,8 @@ fun DetailStripView(
                     if (isSixRowMode) {
                         EcgSixRowStripCanvas(
                             signal = signal,
+                            sampleTimestamps = sampleTimestamps,
+                            gaps = gaps,
                             annotations = activeAnnotationsFiltered,
                             centerTimeMs = viewState.centerTimeMs,
                             gainMmPerMv = viewState.gainMmPerMv,
@@ -297,6 +304,8 @@ fun DetailStripView(
                     } else {
                         EcgStripCanvas(
                             signal = signal,
+                            sampleTimestamps = sampleTimestamps,
+                            gaps = gaps,
                             annotations = activeAnnotationsFiltered,
                             windowStartMs = viewState.windowStartMs,
                             windowEndMs = viewState.windowEndMs,
@@ -586,6 +595,8 @@ private fun ControlKeyButton(
 @Composable
 private fun EcgStripCanvas(
     signal: FloatArray,
+    sampleTimestamps: LongArray,
+    gaps: List<GapRecordEntity>,
     annotations: List<BeatAnnotation>,
     windowStartMs: Long,
     windowEndMs: Long,
@@ -654,19 +665,60 @@ private fun EcgStripCanvas(
         // mV label
         drawContext.canvas.nativeCanvas.drawText("mV", 4f, 22f, paint)
 
-        // Plot ECG Trace
+        // Plot Gap Bands & ECG Trace using real sample timestamps when available
+        val spanMs = (windowEndMs - windowStartMs).coerceAtLeast(1000L)
+        if (windowEndMs > windowStartMs && gaps.isNotEmpty()) {
+            val gapLabelPaint = Paint().apply {
+                color = android.graphics.Color.rgb(180, 95, 0)
+                textSize = 18f
+                isFakeBoldText = true
+                isAntiAlias = true
+            }
+            for (g in gaps) {
+                val gs = g.startTimestampMs.coerceAtLeast(windowStartMs)
+                val ge = g.endTimestampMs.coerceAtMost(windowEndMs)
+                if (ge <= gs) continue
+                val x1 = leftMargin + ((gs - windowStartMs).toFloat() / spanMs.toFloat()).coerceIn(0f, 1f) * plotW
+                val x2 = leftMargin + ((ge - windowStartMs).toFloat() / spanMs.toFloat()).coerceIn(0f, 1f) * plotW
+                val bandW = (x2 - x1).coerceAtLeast(2f)
+                drawRect(
+                    color = MedicalOrange.copy(alpha = 0.16f),
+                    topLeft = Offset(x1, 10f),
+                    size = Size(bandW, plotH)
+                )
+                if (bandW >= 34f) {
+                    drawContext.canvas.nativeCanvas.drawText(
+                        "GAP",
+                        x1 + (bandW - 32f) / 2f,
+                        10f + plotH * 0.5f,
+                        gapLabelPaint
+                    )
+                }
+            }
+        }
+
         if (signal.isNotEmpty()) {
             val nSamples = signal.size
+            val hasRealTimestamps = sampleTimestamps.size == nSamples && windowEndMs > windowStartMs
             val ecgPath = Path()
             var started = false
 
             for (i in 0 until nSamples) {
-                val x = leftMargin + (i.toFloat() / (nSamples - 1).coerceAtLeast(1).toFloat()) * plotW
+                val x = if (hasRealTimestamps) {
+                    leftMargin + (((sampleTimestamps[i] - windowStartMs).toFloat() / spanMs.toFloat()).coerceIn(0f, 1f)) * plotW
+                } else {
+                    leftMargin + (i.toFloat() / (nSamples - 1).coerceAtLeast(1).toFloat()) * plotW
+                }
                 val mv = (signal[i] * (gainMmPerMv / 10.0f)) + verticalOffsetMv
                 val normY = (mv - mvMin) / mvRange
                 val y = (10f + plotH) - (normY * plotH).coerceIn(0f, plotH)
 
-                if (!started) {
+                val isGapBreak = hasRealTimestamps && i > 0 && (
+                    sampleTimestamps[i] - sampleTimestamps[i - 1] >= BeatClassifier.GAP_THRESHOLD_MS ||
+                        gaps.any { sampleTimestamps[i - 1] <= it.startTimestampMs && sampleTimestamps[i] >= it.endTimestampMs }
+                    )
+
+                if (!started || isGapBreak) {
                     ecgPath.moveTo(x, y)
                     started = true
                 } else {
@@ -681,7 +733,6 @@ private fun EcgStripCanvas(
             )
 
             // Draw Accurate Detected Beat Marker Dots (V, S, N)
-            val spanMs = (windowEndMs - windowStartMs).coerceAtLeast(1000L)
             annotations.forEach { ann ->
                 val frac = (ann.timestampMs - windowStartMs).toFloat() / spanMs.toFloat()
                 if (frac in 0.02f..0.98f) {
@@ -760,6 +811,8 @@ private fun EcgStripCanvas(
 @Composable
 private fun EcgSixRowStripCanvas(
     signal: FloatArray,
+    sampleTimestamps: LongArray,
+    gaps: List<GapRecordEntity>,
     annotations: List<BeatAnnotation>,
     centerTimeMs: Long,
     gainMmPerMv: Float,
@@ -831,25 +884,72 @@ private fun EcgSixRowStripCanvas(
             }
             drawContext.canvas.nativeCanvas.drawText(labelStr, 4f, rowMidY - 6f, textPaint)
 
-            // Draw ECG trace slice for row
+            // Shade any overlapping gaps in this 10s row
+            if (gaps.isNotEmpty()) {
+                val gapLabelPaint = Paint().apply {
+                    color = android.graphics.Color.rgb(180, 95, 0)
+                    textSize = 14f
+                    isFakeBoldText = true
+                    isAntiAlias = true
+                }
+                for (g in gaps) {
+                    val gs = g.startTimestampMs.coerceAtLeast(rStartMs)
+                    val ge = g.endTimestampMs.coerceAtMost(rEndMs)
+                    if (ge <= gs) continue
+                    val x1 = leftMargin + ((gs - rStartMs).toFloat() / rowDurationMs.toFloat()).coerceIn(0f, 1f) * plotW
+                    val x2 = leftMargin + ((ge - rStartMs).toFloat() / rowDurationMs.toFloat()).coerceIn(0f, 1f) * plotW
+                    val bandW = (x2 - x1).coerceAtLeast(2f)
+                    drawRect(
+                        color = MedicalOrange.copy(alpha = 0.16f),
+                        topLeft = Offset(x1, rowTop + 1f),
+                        size = Size(bandW, rowHeight - 2f)
+                    )
+                    if (bandW >= 28f) {
+                        drawContext.canvas.nativeCanvas.drawText("GAP", x1 + 4f, rowMidY + 5f, gapLabelPaint)
+                    }
+                }
+            }
+
+            // Draw ECG trace slice for row using real sample timestamps when available
             val ecgPath = Path()
             var started = false
+            val hasRealTimestamps = sampleTimestamps.size == nSamples
 
-            val rowSampleStart = ((r * 10f / 60f) * nSamples).toInt().coerceIn(0, nSamples)
-            val rowSampleEnd = (((r + 1) * 10f / 60f) * nSamples).toInt().coerceIn(0, nSamples)
+            if (hasRealTimestamps) {
+                var prevTs = -1L
+                for (i in 0 until nSamples) {
+                    val ts = sampleTimestamps[i]
+                    if (ts < rStartMs || ts > rEndMs) continue
+                    val frac = (ts - rStartMs).toFloat() / rowDurationMs.toFloat()
+                    val x = leftMargin + frac.coerceIn(0f, 1f) * plotW
+                    val mv = (signal[i] * (gainMmPerMv / 10.0f)) + verticalOffsetMv
+                    val normY = (mv - (-1.0f)) / 3.0f
+                    val y = rowTop + rowHeight - (normY * rowHeight).coerceIn(2f, rowHeight - 2f)
+                    val isGapBreak = prevTs > 0L && (ts - prevTs >= BeatClassifier.GAP_THRESHOLD_MS)
+                    if (!started || isGapBreak) {
+                        ecgPath.moveTo(x, y)
+                        started = true
+                    } else {
+                        ecgPath.lineTo(x, y)
+                    }
+                    prevTs = ts
+                }
+            } else {
+                val rowSampleStart = ((r * 10f / 60f) * nSamples).toInt().coerceIn(0, nSamples)
+                val rowSampleEnd = (((r + 1) * 10f / 60f) * nSamples).toInt().coerceIn(0, nSamples)
+                for (i in rowSampleStart until rowSampleEnd) {
+                    val frac = (i - rowSampleStart).toFloat() / (rowSampleEnd - rowSampleStart).coerceAtLeast(1).toFloat()
+                    val x = leftMargin + frac * plotW
+                    val mv = (signal[i] * (gainMmPerMv / 10.0f)) + verticalOffsetMv
+                    val normY = (mv - (-1.0f)) / 3.0f
+                    val y = rowTop + rowHeight - (normY * rowHeight).coerceIn(2f, rowHeight - 2f)
 
-            for (i in rowSampleStart until rowSampleEnd) {
-                val frac = (i - rowSampleStart).toFloat() / (rowSampleEnd - rowSampleStart).coerceAtLeast(1).toFloat()
-                val x = leftMargin + frac * plotW
-                val mv = (signal[i] * (gainMmPerMv / 10.0f)) + verticalOffsetMv
-                val normY = (mv - (-1.0f)) / 3.0f
-                val y = rowTop + rowHeight - (normY * rowHeight).coerceIn(2f, rowHeight - 2f)
-
-                if (!started) {
-                    ecgPath.moveTo(x, y)
-                    started = true
-                } else {
-                    ecgPath.lineTo(x, y)
+                    if (!started) {
+                        ecgPath.moveTo(x, y)
+                        started = true
+                    } else {
+                        ecgPath.lineTo(x, y)
+                    }
                 }
             }
 

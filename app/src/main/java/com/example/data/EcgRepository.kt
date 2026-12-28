@@ -18,7 +18,10 @@ class EcgRepository(
     private val detectionLogDao: DetectionLogDao,
     private val ecgChunkDao: EcgChunkDao? = null,
     private val accChunkDao: AccChunkDao? = null,
-    private val hrChunkDao: HrChunkDao? = null
+    private val hrChunkDao: HrChunkDao? = null,
+    private val beatRecordDao: BeatRecordDao? = null,
+    private val gapRecordDao: GapRecordDao? = null,
+    private val symptomEntryDao: SymptomEntryDao? = null
 ) {
     val allSessions: Flow<List<RecordingSessionEntity>> = sessionDao.getAllSessions()
 
@@ -81,6 +84,9 @@ class EcgRepository(
         accChunkDao?.deleteChunksForSession(sessionId)
         hrChunkDao?.deleteChunksForSession(sessionId)
         detectionLogDao.deleteLogsForSession(sessionId)
+        beatRecordDao?.deleteBeatsForSession(sessionId)
+        gapRecordDao?.deleteGapsForSession(sessionId)
+        symptomEntryDao?.deleteForSession(sessionId)
     }
 
     // ---- Chunked BLOB Persistence (v3) ----
@@ -301,13 +307,143 @@ class EcgRepository(
                 combined
             }
         }
-        val legacy = ecgDataPointDao.getDataPointsList(sessionId)
-        val trimmed = if (legacy.size > maxSamples) legacy.subList(legacy.size - maxSamples, legacy.size) else legacy
-        trimmed.map { EcgSample(it.timestampMs, it.rawMicrovolts, it.filteredMv) }
+        val legacy = ecgDataPointDao.getDataPointsTail(sessionId, maxSamples).asReversed()
+        legacy.map { EcgSample(it.timestampMs, it.rawMicrovolts, it.filteredMv) }
+    }
+
+    suspend fun forEachLegacyDataPointPage(
+        sessionId: String,
+        pageSize: Int = 2000,
+        consumer: suspend (page: List<EcgDataPointEntity>) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        var offset = 0
+        while (true) {
+            val page = ecgDataPointDao.getDataPointsPage(sessionId, pageSize, offset)
+            if (page.isEmpty()) break
+            consumer(page)
+            if (page.size < pageSize) break
+            offset += page.size
+        }
     }
 
     suspend fun hasChunkedEcg(sessionId: String): Boolean = withContext(Dispatchers.IO) {
         (ecgChunkDao?.getChunkCount(sessionId) ?: 0L) > 0L
+    }
+
+    suspend fun getEcgChunksOverlappingRange(
+        sessionId: String,
+        fromMs: Long,
+        toMs: Long
+    ): List<EcgSample> = getEcgSamplesInRange(sessionId, fromMs, toMs)
+
+    suspend fun getEcgChunkIndicesFrom(
+        sessionId: String,
+        startTimestampMs: Long
+    ): List<Long> = withContext(Dispatchers.IO) {
+        val dao = ecgChunkDao ?: return@withContext emptyList()
+        val all = dao.getChunkIndices(sessionId)
+        if (startTimestampMs <= 0L) return@withContext all
+        val overlapping = dao.getChunksOverlappingRange(sessionId, startTimestampMs, Long.MAX_VALUE)
+        overlapping.map { it.chunkIndex }
+    }
+
+    // ---- Beat Records & Gaps (v4) ----
+
+    suspend fun insertBeatsIgnore(beats: List<BeatRecordEntity>) = withContext(Dispatchers.IO) {
+        if (beats.isNotEmpty()) {
+            beatRecordDao?.insertBatchIgnore(beats)
+        }
+    }
+
+    suspend fun getBeatsInRange(sessionId: String, fromMs: Long, toMs: Long): List<BeatRecordEntity> =
+        withContext(Dispatchers.IO) {
+            beatRecordDao?.getBeatsInRange(sessionId, fromMs, toMs) ?: emptyList()
+        }
+
+    suspend fun getBeatsPage(sessionId: String, limit: Int, offset: Int): List<BeatRecordEntity> =
+        withContext(Dispatchers.IO) {
+            beatRecordDao?.getBeatsPage(sessionId, limit, offset) ?: emptyList()
+        }
+
+    suspend fun getBeatCountsByType(sessionId: String): Map<String, Int> = withContext(Dispatchers.IO) {
+        beatRecordDao?.getBeatCountsByType(sessionId)?.associate { it.beatType to it.count } ?: emptyMap()
+    }
+
+    suspend fun getTotalCleanBeatCount(sessionId: String): Int = withContext(Dispatchers.IO) {
+        beatRecordDao?.getTotalCleanBeatCount(sessionId) ?: 0
+    }
+
+    suspend fun getSessionHrStats(sessionId: String): SessionHrStats? = withContext(Dispatchers.IO) {
+        beatRecordDao?.getHrStats(sessionId)
+    }
+
+    suspend fun getMinHrBeat(sessionId: String): HrExtremeBeat? = withContext(Dispatchers.IO) {
+        beatRecordDao?.getMinHrBeat(sessionId)
+    }
+
+    suspend fun getMaxHrBeat(sessionId: String): HrExtremeBeat? = withContext(Dispatchers.IO) {
+        beatRecordDao?.getMaxHrBeat(sessionId)
+    }
+
+    suspend fun getLongestRrMs(sessionId: String): Float = withContext(Dispatchers.IO) {
+        beatRecordDao?.getLongestRrMs(sessionId) ?: 0f
+    }
+
+    suspend fun getHourlyBeatBuckets(sessionId: String, startMs: Long, bucketMs: Long): List<HourlyBeatBucket> =
+        withContext(Dispatchers.IO) {
+            beatRecordDao?.getHourlyBeatBuckets(sessionId, startMs, bucketMs) ?: emptyList()
+        }
+
+    suspend fun getNormalBeatsPage(sessionId: String, limit: Int, offset: Int): List<BeatRecordEntity> =
+        withContext(Dispatchers.IO) {
+            beatRecordDao?.getNormalBeatsPage(sessionId, limit, offset) ?: emptyList()
+        }
+
+    suspend fun insertGapIgnore(gap: GapRecordEntity) = withContext(Dispatchers.IO) {
+        gapRecordDao?.insertIgnore(gap)
+    }
+
+    suspend fun getGapsOverlappingRange(sessionId: String, fromMs: Long, toMs: Long): List<GapRecordEntity> =
+        withContext(Dispatchers.IO) {
+            gapRecordDao?.getGapsOverlappingRange(sessionId, fromMs, toMs) ?: emptyList()
+        }
+
+    suspend fun forEachGapPage(
+        sessionId: String,
+        pageSize: Int = 500,
+        consumer: suspend (page: List<GapRecordEntity>) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val dao = gapRecordDao ?: return@withContext
+        var offset = 0
+        while (true) {
+            val page = dao.getGapsPage(sessionId, pageSize, offset)
+            if (page.isEmpty()) break
+            consumer(page)
+            if (page.size < pageSize) break
+            offset += page.size
+        }
+    }
+
+    suspend fun getTotalGapDurationMs(sessionId: String): Long = withContext(Dispatchers.IO) {
+        gapRecordDao?.getTotalGapDurationMs(sessionId) ?: 0L
+    }
+
+    suspend fun getGapCount(sessionId: String): Int = withContext(Dispatchers.IO) {
+        gapRecordDao?.getGapCount(sessionId) ?: 0
+    }
+
+    suspend fun updateAnalysisCursor(sessionId: String, cursorMs: Long) = withContext(Dispatchers.IO) {
+        sessionDao.updateAnalysisCursor(sessionId, cursorMs)
+    }
+
+    suspend fun updateSessionGapStats(
+        sessionId: String,
+        recordedSec: Long,
+        analyzableSec: Long,
+        totalGapMs: Long,
+        gapCount: Int
+    ) = withContext(Dispatchers.IO) {
+        sessionDao.updateSessionGapStats(sessionId, recordedSec, analyzableSec, totalGapMs, gapCount)
     }
 
     // ---- Legacy v2 Per-Sample Persistence (kept for backward compatibility & existing tests) ----
@@ -372,8 +508,76 @@ class EcgRepository(
         detectionLogDao.getLogsList(sessionId)
     }
 
+    suspend fun getDetectionLogsPage(sessionId: String, limit: Int, offset: Int): List<DetectionLogEntity> =
+        withContext(Dispatchers.IO) {
+            detectionLogDao.getLogsPage(sessionId, limit, offset)
+        }
+
+    suspend fun getEventCountsByType(sessionId: String): Map<String, Int> = withContext(Dispatchers.IO) {
+        detectionLogDao.getEventCountsByType(sessionId).associate { it.eventType to it.count }
+    }
+
+    suspend fun getTopLogsByTypes(
+        sessionId: String,
+        types: List<String>,
+        limit: Int
+    ): List<DetectionLogEntity> = withContext(Dispatchers.IO) {
+        if (types.isEmpty() || limit <= 0) return@withContext emptyList()
+        detectionLogDao.getTopLogsByTypes(sessionId, types, limit)
+    }
+
+    suspend fun getHourlyEventBuckets(
+        sessionId: String,
+        startMs: Long,
+        bucketMs: Long
+    ): List<HourlyEventBucket> = withContext(Dispatchers.IO) {
+        detectionLogDao.getHourlyEventBuckets(sessionId, startMs, bucketMs)
+    }
+
     suspend fun getDetectionLogsRange(sessionId: String, fromMs: Long, toMs: Long): List<DetectionLogEntity> = withContext(Dispatchers.IO) {
         detectionLogDao.getLogsRange(sessionId, fromMs, toMs)
+    }
+
+    // ---- Patient Symptoms (v5, strictly separate from arrhythmias/PAC counts) ----
+
+    suspend fun insertSymptom(entry: SymptomEntryEntity): Long = withContext(Dispatchers.IO) {
+        symptomEntryDao?.insert(entry) ?: -1L
+    }
+
+    suspend fun updateSymptom(entry: SymptomEntryEntity) = withContext(Dispatchers.IO) {
+        symptomEntryDao?.update(entry)
+    }
+
+    suspend fun getSymptomById(id: Long): SymptomEntryEntity? = withContext(Dispatchers.IO) {
+        symptomEntryDao?.getById(id)
+    }
+
+    suspend fun deleteSymptomById(id: Long) = withContext(Dispatchers.IO) {
+        symptomEntryDao?.deleteById(id)
+    }
+
+    suspend fun getSymptomsForSession(sessionId: String): List<SymptomEntryEntity> = withContext(Dispatchers.IO) {
+        symptomEntryDao?.getForSession(sessionId) ?: emptyList()
+    }
+
+    suspend fun getSymptomCountForSession(sessionId: String): Int = withContext(Dispatchers.IO) {
+        symptomEntryDao?.getCountForSession(sessionId) ?: 0
+    }
+
+    suspend fun forEachSymptomPage(
+        sessionId: String,
+        pageSize: Int = 50,
+        consumer: suspend (page: List<SymptomEntryEntity>) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val dao = symptomEntryDao ?: return@withContext
+        var offset = 0
+        while (true) {
+            val page = dao.getPage(sessionId, pageSize, offset)
+            if (page.isEmpty()) break
+            consumer(page)
+            if (page.size < pageSize) break
+            offset += page.size
+        }
     }
 
     companion object {
@@ -383,7 +587,10 @@ class EcgRepository(
             detectionLogDao = db.detectionLogDao(),
             ecgChunkDao = db.ecgChunkDao(),
             accChunkDao = db.accChunkDao(),
-            hrChunkDao = db.hrChunkDao()
+            hrChunkDao = db.hrChunkDao(),
+            beatRecordDao = db.beatRecordDao(),
+            gapRecordDao = db.gapRecordDao(),
+            symptomEntryDao = db.symptomEntryDao()
         )
     }
 }

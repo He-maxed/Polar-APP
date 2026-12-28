@@ -23,6 +23,15 @@ data class SignalQualityEvent(
     val details: String
 )
 
+data class TimeGap(
+    val startTimestampMs: Long,
+    val endTimestampMs: Long,
+    val reason: String = "BLE_DROPOUT"
+) {
+    val durationMs: Long
+        get() = (endTimestampMs - startTimestampMs).coerceAtLeast(0L)
+}
+
 data class SignalQualityStatus(
     val state: SignalQualityState = SignalQualityState.UNKNOWN,
     val cleanSignalPercent: Float = 0f,
@@ -73,7 +82,8 @@ enum class RhythmEventType(
     NS_SVT("Non-Sustained SVT (<30s)", 0xFFFF9F0A, true),
     TACHYCARDIA("Sustained SVT (>=30s)", 0xFFE65100, true),
     ST_DEPRESSION("ST Depression", 0xFF007AFF, false),
-    ST_ELEVATION("ST Elevation", 0xFF5856D6, false)
+    ST_ELEVATION("ST Elevation", 0xFF5856D6, false),
+    SYMPTOM_EVENT("Patient Symptom", 0xFF00897B, false)
 }
 
 data class RhythmEvent(
@@ -111,6 +121,61 @@ data class ArrhythmiaSnapshot(
     val compensatoryPauseMs: Float,
     val leadLabel: String = "Lead II / Polar H10 Chest"
 )
+
+/**
+ * Dedicated patient-reported symptom marker kept strictly separate from
+ * automated arrhythmia types (PAC/PVC/SVT/VT) so symptoms never affect ectopy counts.
+ */
+data class SymptomEntry(
+    val id: Long = 0L,
+    val sessionId: String,
+    val timestampMs: Long,
+    val markedAtMs: Long = timestampMs,
+    val tag: String = "Marked Symptom",
+    val notes: String = "",
+    val severity: String = "",
+    val heartRateBpm: Int = 0,
+    val windowStartMs: Long = 0L,
+    val sampleRateHz: Float = 130f,
+    val leadSamplesMv: FloatArray = FloatArray(0),
+    val beatMarkersInSnippet: List<BeatAnnotation> = emptyList()
+) {
+    val isBackDated: Boolean
+        get() = markedAtMs > 0L && (markedAtMs - timestampMs) >= 60_000L
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SymptomEntry) return false
+        return id == other.id &&
+            sessionId == other.sessionId &&
+            timestampMs == other.timestampMs &&
+            markedAtMs == other.markedAtMs &&
+            tag == other.tag &&
+            notes == other.notes &&
+            severity == other.severity &&
+            heartRateBpm == other.heartRateBpm &&
+            windowStartMs == other.windowStartMs &&
+            sampleRateHz == other.sampleRateHz &&
+            leadSamplesMv.contentEquals(other.leadSamplesMv) &&
+            beatMarkersInSnippet == other.beatMarkersInSnippet
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + sessionId.hashCode()
+        result = 31 * result + timestampMs.hashCode()
+        result = 31 * result + markedAtMs.hashCode()
+        result = 31 * result + tag.hashCode()
+        result = 31 * result + notes.hashCode()
+        result = 31 * result + severity.hashCode()
+        result = 31 * result + heartRateBpm
+        result = 31 * result + windowStartMs.hashCode()
+        result = 31 * result + sampleRateHz.hashCode()
+        result = 31 * result + leadSamplesMv.contentHashCode()
+        result = 31 * result + beatMarkersInSnippet.hashCode()
+        return result
+    }
+}
 
 data class HourlyHolterStat(
     val intervalLabel: String,
@@ -169,8 +234,13 @@ data class HolterReportSummary(
     val cleanSignalPercent: Float = 0f,
     val leadOffEpisodes: Int = 0,
     val artifactEpisodes: Int = 0,
+    val recordedDurationSeconds: Long = durationSeconds,
+    val analyzableDurationSeconds: Long = durationSeconds,
+    val totalGapDurationMs: Long = 0L,
+    val gapCount: Int = 0,
     val keySnapshots: List<ArrhythmiaSnapshot>,
-    val clinicalFindings: List<String>
+    val clinicalFindings: List<String>,
+    val symptoms: List<SymptomEntry> = emptyList()
 )
 
 data class FiducialPoint(

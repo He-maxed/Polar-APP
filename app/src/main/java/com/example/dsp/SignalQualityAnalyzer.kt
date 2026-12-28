@@ -92,7 +92,8 @@ object SignalQualityAnalyzer {
         signal: FloatArray,
         fs: Float,
         startTimestampMs: Long = 0L,
-        bleContactDetected: Boolean? = null
+        bleContactDetected: Boolean? = null,
+        sampleTimestampsMs: LongArray? = null
     ): AnalysisResult {
         val n = signal.size
         val winLen = fs.toInt().coerceAtLeast(32) // 1.0s windows
@@ -224,14 +225,18 @@ object SignalQualityAnalyzer {
                 }
                 val durSec = (endIdx - idx + 1).toFloat()
                 if (st == SignalQualityState.POOR_SKIN_CONTACT) leadOffEpisodes++ else artifactEpisodes++
-                val sMs = startTimestampMs + (idx * 1000L)
-                val eMs = startTimestampMs + ((endIdx + 1) * 1000L)
+                val sSample = (idx * winLen).coerceIn(0, (n - 1).coerceAtLeast(0))
+                val eSample = (((endIdx + 1) * winLen) - 1).coerceIn(sSample, (n - 1).coerceAtLeast(0))
+                val hasTs = sampleTimestampsMs != null && sampleTimestampsMs.size == n
+                val sMs = if (hasTs) sampleTimestampsMs!![sSample] else startTimestampMs + (idx * 1000L)
+                val eMs = if (hasTs) sampleTimestampsMs!![eSample] else startTimestampMs + ((endIdx + 1) * 1000L)
+                val realDurSec = if (hasTs && eMs > sMs) ((eMs - sMs) / 1000f).coerceAtLeast(1f) else durSec
                 events.add(
                     SignalQualityEvent(
                         state = st,
                         startTimestampMs = sMs,
                         endTimestampMs = eMs,
-                        durationSeconds = durSec,
+                        durationSeconds = realDurSec,
                         details = if (st == SignalQualityState.POOR_SKIN_CONTACT) {
                             String.format(Locale.US, "Chest strap lost skin contact / dry electrode impedance (%.0fs)", durSec)
                         } else {

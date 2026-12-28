@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,19 +20,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,20 +56,18 @@ import com.example.ui.theme.MedicalGreen
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
+import java.util.Locale
 
 @Composable
 fun ClinicalTopBar(
     connectionState: BleConnectionState,
-    batteryPercent: Int,
-    heartRateBpm: Int,
     recordingDurationSeconds: Long,
     isRecording: Boolean,
     onToggleConnection: () -> Unit,
-    onOpenRecordings: () -> Unit,
-    onNewDetection: () -> Unit,
     onToggleRecording: () -> Unit,
-    allSurvivalPermissionsGranted: Boolean = false,
+    allSurvivalPermissionsGranted: Boolean = true,
     onOpenPermissionsGuard: () -> Unit = {},
+    onOpenAdvancedSettings: () -> Unit = {},
     signalQuality: SignalQualityStatus = SignalQualityStatus(),
     modifier: Modifier = Modifier
 ) {
@@ -171,273 +168,223 @@ fun ClinicalTopBar(
         modifier = modifier
             .fillMaxWidth()
             .background(ClinicalSurface)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        // App header title & Top-Right Recording Corner Button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "Polar ECG Clinical",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = ClinicalTextPrimary
-                )
-                val statusSub = when {
-                    isRecording && signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT ->
-                        "REC Active • Strap Contact Lost!"
-                    isRecording -> "Continuous Holter Recording Active"
-                    connectionState is BleConnectionState.Connected && signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT ->
-                        "H10 Connected • Poor Skin Contact"
-                    connectionState is BleConnectionState.Connected && signalQuality.state == SignalQualityState.MOTION_ARTIFACT ->
-                        "H10 Connected • Motion / EMG Artifact"
-                    connectionState is BleConnectionState.Connected ->
-                        "H10 Connected • Skin Contact OK"
-                    else -> "Ready to Record"
-                }
-                val statusColor = when {
-                    signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT -> MedicalRed
-                    signalQuality.state == SignalQualityState.MOTION_ARTIFACT -> MedicalOrange
-                    isRecording -> MedicalRed
-                    connectionState is BleConnectionState.Connected -> MedicalGreen
-                    else -> ClinicalTextSecondary
-                }
-                Text(
-                    text = statusSub,
-                    fontSize = 11.sp,
-                    fontWeight = if (connectionState is BleConnectionState.Connected || isRecording) FontWeight.SemiBold else FontWeight.Normal,
-                    color = statusColor
-                )
-            }
-
-            // Prominent Top-Right Corner REC / STOP Button
-            val mins = (recordingDurationSeconds % 3600) / 60
-            val secs = recordingDurationSeconds % 60
-            val timerString = String.format("%02d:%02d", mins, secs)
-
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(if (isRecording) MedicalRed else MedicalTeal)
-                    .clickable {
-                        if (isRecording) {
-                            showStopConfirmationDialog = true
-                        } else {
-                            onToggleRecording()
-                        }
-                    }
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                    .testTag("topbar_corner_rec_btn"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
-                    contentDescription = if (isRecording) "Stop Recording" else "Start Recording",
-                    tint = Color.White,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (isRecording) "STOP REC ($timerString)" else "START REC",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Three Top Action Buttons: Disconnect/Connect, Recordings, Analyze/New detection
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Bluetooth Action
-            TopActionItem(
-                icon = {
-                    Box(contentAlignment = Alignment.TopEnd) {
-                        Icon(
-                            imageVector = if (connectionState is BleConnectionState.Connected) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
-                            contentDescription = "Bluetooth Status",
-                            tint = if (connectionState is BleConnectionState.Connected) MedicalTeal else ClinicalTextSecondary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (connectionState is BleConnectionState.Connected) MedicalGreen else Color.Transparent)
-                        )
-                    }
-                },
-                label = when (connectionState) {
-                    is BleConnectionState.Connected -> "Disconnect"
-                    is BleConnectionState.Connecting -> "Connecting"
-                    is BleConnectionState.Scanning -> "Scanning"
-                    else -> "Connect"
-                },
-                onClick = {
-                    if (connectionState is BleConnectionState.Connected) {
-                        showDisconnectConfirmationDialog = true
-                    } else {
-                        onToggleConnection()
-                    }
-                },
-                testTag = "topbar_btn_bluetooth"
-            )
-
-            // Recordings
-            TopActionItem(
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.Folder,
-                        contentDescription = "Recordings",
-                        tint = ClinicalTextPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                },
-                label = "Recordings",
-                onClick = onOpenRecordings,
-                testTag = "topbar_btn_recordings"
-            )
-
-            // New detection / Analyze -> "Run Full DSP"
-            TopActionItem(
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.Favorite,
-                        contentDescription = "Analyze",
-                        tint = MedicalRed,
-                        modifier = Modifier.size(24.dp)
-                    )
-                },
-                label = "Analyze",
-                onClick = onNewDetection,
-                testTag = "topbar_btn_analyze"
-            )
-
-            // 24/7 Survival Permissions Guard
-            TopActionItem(
-                icon = {
-                    Box(contentAlignment = Alignment.TopEnd) {
-                        Icon(
-                            imageVector = Icons.Default.Shield,
-                            contentDescription = "24/7 Holter Survival Guard",
-                            tint = if (allSurvivalPermissionsGranted) MedicalGreen else MedicalRed,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        if (!allSurvivalPermissionsGranted) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(MedicalRed)
-                            )
-                        }
-                    }
-                },
-                label = if (allSurvivalPermissionsGranted) "Guard OK" else "Guard Perms",
-                onClick = onOpenPermissionsGuard,
-                testTag = "topbar_btn_permissions_guard"
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Device Telemetry Pill: Battery: 100%, 73bpm, 0h 1m 25s
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(ClinicalCardBg)
-                .border(1.dp, ClinicalBorder, RoundedCornerShape(24.dp))
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Battery
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Outlined.BatteryFull,
-                    contentDescription = "Battery",
-                    tint = MedicalGreen,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = if (batteryPercent > 0) "Battery: $batteryPercent %" else "Battery: N/A",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = ClinicalTextPrimary
-                )
-            }
+            // Header Title & REC / STOP Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Polar ECG Clinical",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = ClinicalTextPrimary
+                    )
+                    val statusSub = when {
+                        isRecording && signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT ->
+                            "Recording • Poor skin contact"
+                        isRecording -> "Recording active"
+                        connectionState is BleConnectionState.Connected && signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT ->
+                            "Connected • Poor skin contact"
+                        connectionState is BleConnectionState.Connected && signalQuality.state == SignalQualityState.MOTION_ARTIFACT ->
+                            "Connected • Motion artifact"
+                        connectionState is BleConnectionState.Connected ->
+                            "H10 connected"
+                        connectionState is BleConnectionState.Scanning ->
+                            "Scanning for Polar H10..."
+                        connectionState is BleConnectionState.Connecting ->
+                            "Connecting..."
+                        else -> "Disconnected"
+                    }
+                    val statusColor = when {
+                        signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT -> MedicalRed
+                        signalQuality.state == SignalQualityState.MOTION_ARTIFACT -> MedicalOrange
+                        isRecording -> MedicalRed
+                        connectionState is BleConnectionState.Connected -> MedicalGreen
+                        connectionState is BleConnectionState.Scanning || connectionState is BleConnectionState.Connecting -> MedicalOrange
+                        else -> ClinicalTextSecondary
+                    }
+                    Text(
+                        text = statusSub,
+                        fontSize = 11.sp,
+                        fontWeight = if (connectionState is BleConnectionState.Connected || isRecording) FontWeight.SemiBold else FontWeight.Normal,
+                        color = statusColor
+                    )
+                }
 
-            // BPM
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Favorite,
-                    contentDescription = "BPM",
-                    tint = MedicalRed,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = if (heartRateBpm > 0) "$heartRateBpm bpm" else "- bpm",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
-                )
-            }
+                Spacer(modifier = Modifier.width(8.dp))
 
-            // Timer
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Schedule,
-                    contentDescription = "Timer",
-                    tint = ClinicalTextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                val hours = recordingDurationSeconds / 3600
                 val mins = (recordingDurationSeconds % 3600) / 60
                 val secs = recordingDurationSeconds % 60
-                Text(
-                    text = if (isRecording || recordingDurationSeconds > 0L) "${hours} h ${mins} m ${secs} s" else "-",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = ClinicalTextPrimary
+                val timerString = String.format(Locale.US, "%02d:%02d", mins, secs)
+
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(if (isRecording) MedicalRed else MedicalTeal)
+                        .clickable {
+                            if (isRecording) {
+                                showStopConfirmationDialog = true
+                            } else {
+                                onToggleRecording()
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("topbar_corner_rec_btn"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
+                        contentDescription = if (isRecording) "Stop Recording" else "Start Recording",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isRecording) "STOP ($timerString)" else "START REC",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // Streamlined Action Row: Connect/Disconnect, Conditional Permissions Button, Advanced Settings
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TopBarPillButton(
+                    icon = {
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            Icon(
+                                imageVector = if (connectionState is BleConnectionState.Connected) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
+                                contentDescription = "Bluetooth Connection",
+                                tint = if (connectionState is BleConnectionState.Connected) MedicalTeal else ClinicalTextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            if (connectionState is BleConnectionState.Connected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(MedicalGreen)
+                                )
+                            }
+                        }
+                    },
+                    label = when (connectionState) {
+                        is BleConnectionState.Connected -> "Disconnect"
+                        is BleConnectionState.Connecting -> "Connecting"
+                        is BleConnectionState.Scanning -> "Scanning"
+                        else -> "Connect"
+                    },
+                    borderColor = if (connectionState is BleConnectionState.Connected) MedicalTeal.copy(alpha = 0.45f) else ClinicalBorder,
+                    backgroundColor = if (connectionState is BleConnectionState.Connected) MedicalTeal.copy(alpha = 0.08f) else ClinicalCardBg,
+                    textColor = if (connectionState is BleConnectionState.Connected) MedicalTeal else ClinicalTextPrimary,
+                    onClick = {
+                        if (connectionState is BleConnectionState.Connected) {
+                            showDisconnectConfirmationDialog = true
+                        } else {
+                            onToggleConnection()
+                        }
+                    },
+                    testTag = "topbar_btn_bluetooth",
+                    modifier = Modifier.weight(1f)
+                )
+
+                // Show permissions button ONLY when something is missing
+                if (!allSurvivalPermissionsGranted) {
+                    TopBarPillButton(
+                        icon = {
+                            Box(contentAlignment = Alignment.TopEnd) {
+                                Icon(
+                                    imageVector = Icons.Default.Shield,
+                                    contentDescription = "Missing Permissions",
+                                    tint = MedicalRed,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(MedicalRed)
+                                )
+                            }
+                        },
+                        label = "Permissions",
+                        borderColor = MedicalRed.copy(alpha = 0.5f),
+                        backgroundColor = MedicalRed.copy(alpha = 0.08f),
+                        textColor = MedicalRed,
+                        onClick = onOpenPermissionsGuard,
+                        testTag = "topbar_btn_permissions_guard",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                TopBarPillButton(
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Advanced Settings",
+                            tint = ClinicalTextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    label = "Advanced",
+                    borderColor = ClinicalBorder,
+                    backgroundColor = ClinicalCardBg,
+                    textColor = ClinicalTextPrimary,
+                    onClick = onOpenAdvancedSettings,
+                    testTag = "topbar_btn_advanced_settings"
                 )
             }
         }
+        HorizontalDivider(color = ClinicalBorder.copy(alpha = 0.8f), thickness = 1.dp)
     }
 }
 
 @Composable
-private fun TopActionItem(
+private fun TopBarPillButton(
     icon: @Composable () -> Unit,
     label: String,
+    borderColor: Color,
+    backgroundColor: Color,
+    textColor: Color,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = Modifier
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(backgroundColor)
+            .border(BorderStroke(1.dp, borderColor), RoundedCornerShape(12.dp))
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag(testTag),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         icon()
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = label,
-            fontSize = 11.sp,
-            color = ClinicalTextPrimary,
-            fontWeight = FontWeight.Medium
+            fontSize = 12.sp,
+            color = textColor,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
         )
     }
 }

@@ -1,12 +1,16 @@
 package com.example.ui.components
 
 import android.graphics.Paint
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,22 +19,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TableRows
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,9 +64,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.ClinicalBorder
+import com.example.ui.theme.ClinicalCardBg
 import com.example.ui.theme.ClinicalTextPrimary
 import com.example.ui.theme.ClinicalTextSecondary
 import com.example.ui.theme.MedicalGreen
+import com.example.ui.theme.MedicalNavy
 import com.example.ui.theme.MedicalTeal
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -80,11 +92,8 @@ enum class EcgVoltageScale(val label: String, val gainFactor: Float) {
 
 /**
  * High-Performance Clinical Canvas ECG Stream Renderer.
- * Supports:
- * - 60-Second Multi-Row Holter view (6 stacked rows of 10s each showing at least 60s of previous ECG)
- * - Single Sweep mode with adjustable sweep speeds (12.5, 25, 50 mm/s)
- * - Calibrated Millimeter Grid
- * - Freeze Frame inspection with interactive Caliper crosshairs
+ * Keeps the main trace uncluttered; calipers, gain, sweep speed, and layout mode
+ * are tucked inside a collapsible "Tools" panel.
  */
 @Composable
 fun RealtimeEcgCanvas(
@@ -98,6 +107,8 @@ fun RealtimeEcgCanvas(
     var displayMode by remember { mutableStateOf(EcgDisplayMode.SINGLE_SWEEP) }
     var selectedTimeScale by remember { mutableStateOf(EcgTimeScale.SPEED_25) }
     var selectedVoltageScale by remember { mutableStateOf(EcgVoltageScale.GAIN_10) }
+    var toolsExpanded by remember { mutableStateOf(false) }
+    var calipersEnabled by remember { mutableStateOf(false) }
     var caliperX by remember { mutableFloatStateOf(-1f) }
     var caliperY by remember { mutableFloatStateOf(-1f) }
 
@@ -106,102 +117,66 @@ fun RealtimeEcgCanvas(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Color.White)
-            .border(1.5.dp, ClinicalBorder, RoundedCornerShape(12.dp))
+            .border(1.dp, ClinicalBorder, RoundedCornerShape(14.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Top Toolbar: HR Badge & Display Mode Selector (Single Sweep vs 60s 6-Row)
+        // Minimal Canvas Header: Lead Label + Collapsible "Tools" Toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (heartRateBpm > 0) MedicalTeal.copy(alpha = 0.15f) else Color(0xFFEEEEEE),
-                    border = BorderStroke(
-                        1.dp,
-                        if (heartRateBpm > 0) MedicalTeal else Color(0xFFCCCCCC)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.FiberManualRecord,
-                            contentDescription = null,
-                            tint = if (heartRateBpm > 0) MedicalGreen else Color.Gray,
-                            modifier = Modifier.size(10.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (heartRateBpm > 0) "$heartRateBpm BPM" else "- BPM",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = ClinicalTextPrimary
-                        )
-                    }
-                }
-
+            Column {
                 Text(
-                    text = "Polar H10 (130 Hz)",
+                    text = "Live Single-Lead ECG",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ClinicalTextPrimary
+                )
+                Text(
+                    text = "130 Hz • ${selectedTimeScale.label} • ${selectedVoltageScale.label}",
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
                     color = ClinicalTextSecondary
                 )
             }
 
-            // Mode Selector: Single Sweep vs 60s 6-Row Panel
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(
-                    selected = displayMode == EcgDisplayMode.SINGLE_SWEEP,
-                    onClick = { displayMode = EcgDisplayMode.SINGLE_SWEEP },
-                    label = { Text("Single Sweep", fontSize = 11.sp) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Timeline,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MedicalTeal,
-                        selectedLabelColor = Color.White,
-                        selectedLeadingIconColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .height(28.dp)
-                        .testTag("chip_mode_sweep")
+            OutlinedButton(
+                onClick = { toolsExpanded = !toolsExpanded },
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, if (toolsExpanded || calipersEnabled) MedicalTeal else ClinicalBorder),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("btn_monitor_tools")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Build,
+                    contentDescription = "ECG Tools",
+                    tint = if (toolsExpanded || calipersEnabled) MedicalTeal else ClinicalTextPrimary,
+                    modifier = Modifier.size(16.dp)
                 )
-                FilterChip(
-                    selected = displayMode == EcgDisplayMode.MULTI_ROW_60S,
-                    onClick = { displayMode = EcgDisplayMode.MULTI_ROW_60S },
-                    label = { Text("60s (6 Rows)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.TableRows,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MedicalTeal,
-                        selectedLabelColor = Color.White,
-                        selectedLeadingIconColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .height(28.dp)
-                        .testTag("chip_mode_60s")
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Tools",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (toolsExpanded || calipersEnabled) MedicalTeal else ClinicalTextPrimary
+                )
+                Spacer(modifier = Modifier.width(2.dp))
+                Icon(
+                    imageVector = if (toolsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = if (toolsExpanded || calipersEnabled) MedicalTeal else ClinicalTextSecondary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
 
         // Main Drawing Canvas
-        val canvasHeight = if (displayMode == EcgDisplayMode.MULTI_ROW_60S) 320.dp else 260.dp
+        val canvasHeight = if (displayMode == EcgDisplayMode.MULTI_ROW_60S) 320.dp else 250.dp
+        val interactiveCalipers = calipersEnabled && displayMode == EcgDisplayMode.SINGLE_SWEEP
 
         Box(
             modifier = Modifier
@@ -210,16 +185,16 @@ fun RealtimeEcgCanvas(
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color(0xFFFAFAFA))
                 .border(1.dp, Color(0xFF455A64), RoundedCornerShape(8.dp))
-                .pointerInput(isPaused) {
-                    if (isPaused) {
+                .pointerInput(interactiveCalipers, isPaused) {
+                    if (interactiveCalipers) {
                         detectDragGestures { change, _ ->
                             caliperX = change.position.x
                             caliperY = change.position.y
                         }
                     }
                 }
-                .pointerInput(isPaused) {
-                    if (isPaused) {
+                .pointerInput(interactiveCalipers, isPaused) {
+                    if (interactiveCalipers) {
                         detectTapGestures { offset ->
                             caliperX = offset.x
                             caliperY = offset.y
@@ -235,28 +210,26 @@ fun RealtimeEcgCanvas(
                 val w = size.width
                 val h = size.height
 
-                // Draw clinical millimeter background grid
                 drawClinicalGrid(w, h)
 
                 if (buffer.isEmpty()) {
                     val emptyPaint = Paint().apply {
                         color = android.graphics.Color.GRAY
-                        textSize = 28f
+                        textSize = 26f
                         isAntiAlias = true
                         textAlign = Paint.Align.CENTER
                     }
                     drawContext.canvas.nativeCanvas.drawText(
-                        "N/A — Awaiting real ECG stream from Polar H10",
+                        "Awaiting live ECG stream from Polar H10",
                         w / 2f,
                         h / 2f + 8f,
                         emptyPaint
                     )
                 } else if (displayMode == EcgDisplayMode.MULTI_ROW_60S) {
-                    // 6 Rows, 10 seconds each = 60 Seconds Buffer (plots only actual H10 samples received)
                     val numRows = 6
                     val rowHeight = h / numRows.toFloat()
-                    val samplesPerRow = (10f * sampleRateHz).toInt() // 1300 samples
-                    val totalRequired = numRows * samplesPerRow // 7800 samples
+                    val samplesPerRow = (10f * sampleRateHz).toInt()
+                    val totalRequired = numRows * samplesPerRow
                     val bufferLen = buffer.size
 
                     val textPaint = Paint().apply {
@@ -270,7 +243,6 @@ fun RealtimeEcgCanvas(
                         val rowMidY = rowTop + rowHeight / 2f
                         val timeOffsetSec = (numRows - 1 - r) * 10
 
-                        // Baseline for this row
                         drawLine(
                             color = Color(0xFFB0BEC5),
                             start = Offset(0f, rowMidY),
@@ -278,7 +250,6 @@ fun RealtimeEcgCanvas(
                             strokeWidth = 0.8f
                         )
 
-                        // Row boundary divider
                         if (r > 0) {
                             drawLine(
                                 color = Color(0xFFCFD8DC),
@@ -288,11 +259,9 @@ fun RealtimeEcgCanvas(
                             )
                         }
 
-                        // Row tag label: e.g. -50s, -40s ... LIVE
                         val tag = if (timeOffsetSec == 0) "LIVE" else "-${timeOffsetSec}s"
                         drawContext.canvas.nativeCanvas.drawText(tag, 6f, rowMidY - 8f, textPaint)
 
-                        // Calibration pulse on leftmost margin (1 mV step)
                         val calX = 42f
                         val calW = 14f
                         val calH = (rowHeight * 0.35f) * selectedVoltageScale.gainFactor
@@ -306,7 +275,6 @@ fun RealtimeEcgCanvas(
                         }
                         drawPath(path = calPath, color = Color(0xFF37474F), style = Stroke(width = 1.5f))
 
-                        // Map panel positions directly to real samples aligned to LIVE (bottom row)
                         val startPlotX = calX + calW + 6f
                         val plotWidth = w - startPlotX - 6f
                         val stepX = plotWidth / samplesPerRow.toFloat()
@@ -322,7 +290,6 @@ fun RealtimeEcgCanvas(
                                 val mv = buffer[bufIdx]
                                 val px = startPlotX + s * stepX
                                 val py = (rowMidY - (mv * scaleY)).coerceIn(rowTop + 2f, rowTop + rowHeight - 2f)
-
                                 if (!rowStarted) {
                                     waveformPath.moveTo(px, py)
                                     rowStarted = true
@@ -341,7 +308,6 @@ fun RealtimeEcgCanvas(
                         }
                     }
                 } else {
-                    // Single Continuous Sweep Mode
                     val midY = h / 2f
                     drawLine(
                         color = Color(0xFF90A4AE),
@@ -378,7 +344,6 @@ fun RealtimeEcgCanvas(
                         val rawMv = buffer[startIndex + i]
                         val x = startX + ((xOffsetSlots + i) * pixelStep)
                         val y = midY - (rawMv * baseScaleY)
-
                         if (!started) {
                             waveformPath.moveTo(x, y.coerceIn(4f, h - 4f))
                             started = true
@@ -391,13 +356,13 @@ fun RealtimeEcgCanvas(
                         drawPath(path = waveformPath, color = Color(0xFF0D1B2A), style = Stroke(width = 2.2f))
                     }
 
-                    if (isPaused && caliperX >= 0f && caliperY >= 0f) {
+                    if (calipersEnabled && caliperX >= 0f && caliperY >= 0f) {
                         drawCaliperCrosshair(caliperX, caliperY, w, h, midY, selectedVoltageScale.gainFactor)
                     }
                 }
             }
 
-            // Top-left Status Badge
+            // Top-left live status badge
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -405,87 +370,210 @@ fun RealtimeEcgCanvas(
                     .clip(RoundedCornerShape(4.dp))
                     .background(Color(0xCC263238))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (displayMode == EcgDisplayMode.MULTI_ROW_60S) "60s Multi-Row" else "${selectedTimeScale.speedMmPerSec.toInt()} mm/s",
-                    color = Color.White,
+                    text = if (isPaused) "FROZEN" else "LIVE",
+                    color = if (isPaused) Color(0xFFFFD54F) else MedicalGreen,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
-                Text(text = "•", color = Color.Gray, fontSize = 10.sp)
-                Text(
-                    text = "Gain ${selectedVoltageScale.label}",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(text = "•", color = Color.Gray, fontSize = 10.sp)
-                Text(
-                    text = if (isPaused) "FROZEN" else "LIVE (130 Hz)",
-                    color = if (isPaused) Color(0xFFFFD54F) else MedicalGreen,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                if (calipersEnabled) {
+                    Text(text = "•", color = Color.Gray, fontSize = 10.sp)
+                    Text(
+                        text = "CALIPERS",
+                        color = Color(0xFFFFD54F),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
-            // Bottom-right Freeze / Resume Button
+            // Bottom-right Freeze / Resume Button (full 48.dp touch target)
             IconButton(
                 onClick = onTogglePause,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(10.dp)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (isPaused) MedicalTeal else Color(0xDD37474F))
+                    .padding(4.dp)
                     .testTag("btn_realtime_pause")
             ) {
-                Icon(
-                    imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                    contentDescription = "Freeze or Resume Stream",
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (isPaused) MedicalTeal else Color(0xDD37474F)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        contentDescription = if (isPaused) "Resume ECG Stream" else "Freeze ECG Stream",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 
-        // Bottom Controls: Time scale & Gain selectors
-        if (displayMode == EcgDisplayMode.SINGLE_SWEEP) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        // Collapsible "Tools" Drawer: Calipers, Gain, Sweep Speed, Display Mode
+        AnimatedVisibility(
+            visible = toolsExpanded,
+            enter = expandVertically(),
+            exit = shrinkVertically()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ClinicalCardBg)
+                    .border(BorderStroke(1.dp, ClinicalBorder), RoundedCornerShape(10.dp))
+                    .padding(12.dp)
+                    .testTag("panel_monitor_tools"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    EcgTimeScale.entries.forEach { scale ->
-                        FilterChip(
-                            selected = selectedTimeScale == scale,
-                            onClick = { selectedTimeScale = scale },
-                            label = { Text(scale.label, fontSize = 10.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MedicalTeal,
-                                selectedLabelColor = Color.White
-                            ),
-                            modifier = Modifier.height(24.dp)
-                        )
+                // Sweep Speed
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Sweep Speed",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MedicalNavy
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        EcgTimeScale.entries.forEach { scale ->
+                            FilterChip(
+                                selected = selectedTimeScale == scale,
+                                onClick = { selectedTimeScale = scale },
+                                label = { Text(scale.label, fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MedicalTeal,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("chip_sweep_${scale.name}")
+                            )
+                        }
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    EcgVoltageScale.entries.forEach { voltage ->
-                        FilterChip(
-                            selected = selectedVoltageScale == voltage,
-                            onClick = { selectedVoltageScale = voltage },
-                            label = { Text(voltage.label, fontSize = 10.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF37474F),
-                                selectedLabelColor = Color.White
-                            ),
-                            modifier = Modifier.height(24.dp)
-                        )
+                // Gain
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Gain",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MedicalNavy
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        EcgVoltageScale.entries.forEach { voltage ->
+                            FilterChip(
+                                selected = selectedVoltageScale == voltage,
+                                onClick = { selectedVoltageScale = voltage },
+                                label = { Text(voltage.label, fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Color(0xFF37474F),
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("chip_gain_${voltage.name}")
+                            )
+                        }
                     }
+                }
+
+                HorizontalDivider(color = ClinicalBorder.copy(alpha = 0.7f))
+
+                // Layout & Calipers
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = calipersEnabled,
+                        onClick = {
+                            val next = !calipersEnabled
+                            calipersEnabled = next
+                            if (!next) {
+                                caliperX = -1f
+                                caliperY = -1f
+                            } else if (displayMode == EcgDisplayMode.MULTI_ROW_60S) {
+                                displayMode = EcgDisplayMode.SINGLE_SWEEP
+                            }
+                        },
+                        label = { Text("Calipers", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Straighten,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MedicalNavy,
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("btn_toggle_calipers")
+                    )
+
+                    FilterChip(
+                        selected = displayMode == EcgDisplayMode.SINGLE_SWEEP,
+                        onClick = { displayMode = EcgDisplayMode.SINGLE_SWEEP },
+                        label = { Text("Single Sweep", fontSize = 11.sp) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Timeline,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MedicalTeal,
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("chip_mode_sweep")
+                    )
+
+                    FilterChip(
+                        selected = displayMode == EcgDisplayMode.MULTI_ROW_60S,
+                        onClick = {
+                            displayMode = EcgDisplayMode.MULTI_ROW_60S
+                            calipersEnabled = false
+                        },
+                        label = { Text("60s (6 Rows)", fontSize = 11.sp) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.TableRows,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MedicalTeal,
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("chip_mode_60s")
+                    )
+                }
+
+                if (calipersEnabled) {
+                    Text(
+                        text = if (!isPaused) {
+                            "Freeze the trace or tap/drag on Single Sweep to place caliper crosshair (approximate mV)."
+                        } else {
+                            "Tap or drag anywhere on the trace to move caliper crosshair (approximate mV)."
+                        },
+                        fontSize = 11.sp,
+                        color = ClinicalTextSecondary
+                    )
                 }
             }
         }
@@ -533,27 +621,27 @@ private fun DrawScope.drawCaliperCrosshair(
     midY: Float,
     gainFactor: Float
 ) {
-    val caliperColor = Color(0xFFFFD54F)
+    val caliperColor = Color(0xFFE65100)
 
     drawLine(
         color = caliperColor,
         start = Offset(cx, 0f),
         end = Offset(cx, height),
-        strokeWidth = 1.2f
+        strokeWidth = 1.4f
     )
 
     drawLine(
         color = caliperColor,
         start = Offset(0f, cy),
         end = Offset(width, cy),
-        strokeWidth = 1.2f
+        strokeWidth = 1.4f
     )
 
     drawCircle(color = caliperColor, radius = 5f, center = Offset(cx, cy))
 
     val measuredMv = (midY - cy) / ((height / 3.2f) * gainFactor)
     val paint = Paint().apply {
-        color = android.graphics.Color.YELLOW
+        color = android.graphics.Color.rgb(230, 81, 0)
         textSize = 22f
         isFakeBoldText = true
         isAntiAlias = true
@@ -561,7 +649,7 @@ private fun DrawScope.drawCaliperCrosshair(
 
     drawContext.canvas.nativeCanvas.drawText(
         String.format(Locale.US, "%.2f mV", measuredMv),
-        (cx + 10f).coerceAtMost(width - 90f),
+        (cx + 10f).coerceAtMost(width - 96f),
         (cy - 10f).coerceAtLeast(24f),
         paint
     )

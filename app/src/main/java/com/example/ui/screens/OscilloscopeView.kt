@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,18 +17,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MedicalServices
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -42,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -51,8 +51,11 @@ import com.example.model.ArrhythmiaSnapshot
 import com.example.model.RhythmEvent
 import com.example.model.SignalQualityState
 import com.example.model.SignalQualityStatus
+import com.example.model.SymptomEntry
 import com.example.ui.components.ArrhythmiaSnapshotInspectorDialog
 import com.example.ui.components.RealtimeEcgCanvas
+import com.example.ui.components.SymptomEditorDialog
+import com.example.ui.components.SymptomRowCard
 import com.example.ui.theme.ClinicalBg
 import com.example.ui.theme.ClinicalBorder
 import com.example.ui.theme.ClinicalSurface
@@ -71,6 +74,7 @@ fun OscilloscopeView(
     isPaused: Boolean,
     isRecording: Boolean,
     recordingDurationSeconds: Long,
+    batteryPercent: Int = 0,
     connectionState: BleConnectionState = BleConnectionState.Disconnected,
     hasBluetoothPermissions: Boolean = true,
     onOpenPermissionsGuard: () -> Unit = {},
@@ -86,23 +90,20 @@ fun OscilloscopeView(
     onSaveSnapshotPdf: (ArrhythmiaSnapshot) -> Unit = {},
     onOpenSnapshotInStrip: (ArrhythmiaSnapshot) -> Unit = {},
     onOpenAllSnapshots: () -> Unit = {},
+    symptoms: List<SymptomEntry> = emptyList(),
+    lastMarkedSymptom: SymptomEntry? = null,
+    onQuickMarkSymptom: () -> Unit = { onBookmarkSnippet("Marked Symptom") },
+    onAddBackDatedSymptom: (tag: String, notes: String, severity: String, timestampMs: Long) -> Unit = { _, _, _, _ -> },
+    onUpdateSymptom: (entry: SymptomEntry, tag: String, notes: String, severity: String, timestampMs: Long) -> Unit = { _, _, _, _, _ -> },
+    onDeleteSymptom: (Long) -> Unit = {},
+    onDismissLastMarkedSymptom: () -> Unit = {},
+    onInspectSymptomInStrip: (SymptomEntry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var showSnippetDialog by remember { mutableStateOf(false) }
-    var selectedSymptom by remember { mutableStateOf("Palpitations") }
-    var snippetSavedToast by remember { mutableStateOf(false) }
+    var editingSymptom by remember { mutableStateOf<SymptomEntry?>(null) }
+    var showNewBackDateDialog by remember { mutableStateOf(false) }
     var inspectedSnapshot by remember { mutableStateOf<ArrhythmiaSnapshot?>(null) }
     val scrollState = rememberScrollState()
-
-    val symptoms = listOf(
-        "Palpitations",
-        "Flutter / Skipped Beat",
-        "Dizziness / Presyncope",
-        "Chest Discomfort",
-        "Shortness of Breath",
-        "Fatigue",
-        "Routine Clinical Check"
-    )
 
     if (inspectedSnapshot != null) {
         ArrhythmiaSnapshotInspectorDialog(
@@ -114,88 +115,28 @@ fun OscilloscopeView(
         )
     }
 
-    if (showSnippetDialog) {
-        AlertDialog(
-            onDismissRequest = { showSnippetDialog = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.BookmarkBorder,
-                        contentDescription = null,
-                        tint = MedicalTeal,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Bookmark 6s Snippet",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        color = ClinicalTextPrimary
-                    )
-                }
+    if (editingSymptom != null) {
+        val target = editingSymptom!!
+        SymptomEditorDialog(
+            initialEntry = target,
+            onSave = { tag, notes, severity, ts ->
+                onUpdateSymptom(target, tag, notes, severity, ts)
+                editingSymptom = null
+                onDismissLastMarkedSymptom()
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Capture the latest ECG lead strip and save patient symptoms into the permanent Holter snapshot log:",
-                        fontSize = 13.sp,
-                        color = ClinicalTextSecondary
-                    )
+            onDismiss = { editingSymptom = null }
+        )
+    }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        symptoms.forEach { symptom ->
-                            val isSel = selectedSymptom == symptom
-                            FilterChip(
-                                selected = isSel,
-                                onClick = { selectedSymptom = symptom },
-                                label = { Text(symptom, fontSize = 12.sp) },
-                                leadingIcon = if (isSel) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                } else null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MedicalTeal,
-                                    selectedLabelColor = Color.White,
-                                    selectedLeadingIconColor = Color.White
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("chip_symptom_$symptom")
-                            )
-                        }
-                    }
-                }
+    if (showNewBackDateDialog) {
+        SymptomEditorDialog(
+            initialEntry = null,
+            defaultTimestampMs = System.currentTimeMillis() - 5 * 60_000L,
+            onSave = { tag, notes, severity, ts ->
+                onAddBackDatedSymptom(tag, notes, severity, ts)
+                showNewBackDateDialog = false
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showSnippetDialog = false
-                        onBookmarkSnippet(selectedSymptom)
-                        snippetSavedToast = true
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("btn_confirm_save_snippet")
-                ) {
-                    Text("Save Lead Snippet", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = { showSnippetDialog = false },
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("btn_cancel_snippet")
-                ) {
-                    Text("Cancel")
-                }
-            }
+            onDismiss = { showNewBackDateDialog = false }
         )
     }
 
@@ -207,51 +148,6 @@ fun OscilloscopeView(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Live Header Banner with Snippet Record Control
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "ECG Live Stream",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
-                )
-                Text(
-                    text = "Continuous 130 Hz Polar H10 Oscilloscope",
-                    fontSize = 11.sp,
-                    color = ClinicalTextSecondary
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MedicalNavy)
-                    .clickable { showSnippetDialog = true }
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .testTag("btn_snippet_record"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.BookmarkBorder,
-                    contentDescription = "Bookmark ECG Lead Snippet",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "SNIPPET",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
         // Missing Bluetooth Permission Alert
         if (!hasBluetoothPermissions) {
             Row(
@@ -288,15 +184,15 @@ fun OscilloscopeView(
                     colors = ButtonDefaults.buttonColors(containerColor = MedicalRed),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
-                        .height(40.dp)
+                        .height(48.dp)
                         .testTag("btn_live_grant_perms")
                 ) {
-                    Text("Grant Perms", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Grant", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
-        // Connection / Auto-Rescan & Reconnect Status Banner when not actively connected
+        // Connection status banner when not actively connected
         if (connectionState !is BleConnectionState.Connected) {
             val statusColor = when (connectionState) {
                 is BleConnectionState.Error -> MedicalRed
@@ -304,8 +200,8 @@ fun OscilloscopeView(
                 else -> MedicalTeal
             }
             val statusMessage = when (connectionState) {
-                is BleConnectionState.Scanning -> "Scanning for Polar H10... Auto-reconnects as soon as band is in range."
-                is BleConnectionState.Connecting -> "Connecting to ${connectionState.deviceName}... Auto-rescanning if out of range."
+                is BleConnectionState.Scanning -> "Scanning for Polar H10..."
+                is BleConnectionState.Connecting -> "Connecting to ${connectionState.deviceName}..."
                 is BleConnectionState.Error -> connectionState.message
                 else -> "Polar H10 disconnected. Tap Connect to start Live ECG."
             }
@@ -343,10 +239,10 @@ fun OscilloscopeView(
                         onClick = onToggleConnection,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
-                            .height(40.dp)
+                            .height(48.dp)
                             .testTag("btn_live_stop_scan")
                     ) {
-                        Text("Stop", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     Button(
@@ -354,132 +250,94 @@ fun OscilloscopeView(
                         colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
-                            .height(40.dp)
+                            .height(48.dp)
                             .testTag("btn_live_connect")
                     ) {
-                        Text("Connect", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Connect", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
 
-        // Snippet Saved Confirmation Toast
-        if (snippetSavedToast) {
+        // Core Monitor Vitals: HR, Recording Time, Contact Quality, Battery
+        val hours = recordingDurationSeconds / 3600
+        val mins = (recordingDurationSeconds % 3600) / 60
+        val secs = recordingDurationSeconds % 60
+        val recTimeText = if (isRecording || recordingDurationSeconds > 0L) {
+            String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs)
+        } else {
+            "00:00:00"
+        }
+
+        val (contactLabel, contactColor) = when {
+            connectionState !is BleConnectionState.Connected && signalQuality.state == SignalQualityState.UNKNOWN ->
+                "No Strap" to ClinicalTextSecondary
+            signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT ->
+                "Poor" to MedicalRed
+            signalQuality.state == SignalQualityState.MOTION_ARTIFACT ->
+                "Noisy" to MedicalOrange
+            signalQuality.state == SignalQualityState.GOOD_CONTACT ->
+                "OK (${signalQuality.cleanSignalPercent.toInt()}%)" to MedicalGreen
+            else ->
+                "Checking" to MedicalTeal
+        }
+
+        val batteryColor = when {
+            batteryPercent <= 0 -> ClinicalTextSecondary
+            batteryPercent <= 15 -> MedicalRed
+            batteryPercent <= 30 -> MedicalOrange
+            else -> MedicalGreen
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MedicalGreen.copy(alpha = 0.12f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = null,
-                    tint = MedicalGreen,
-                    modifier = Modifier.size(16.dp)
+                MonitorMetricTile(
+                    icon = Icons.Default.Favorite,
+                    label = "Heart Rate",
+                    value = if (heartRateBpm > 0) "$heartRateBpm bpm" else "-- bpm",
+                    accentColor = if (heartRateBpm > 0) MedicalRed else ClinicalTextSecondary,
+                    testTag = "tile_monitor_hr",
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "ECG Lead Snippet saved to Captured Snapshots & Holter log",
-                    fontSize = 11.sp,
-                    color = MedicalGreen,
-                    fontWeight = FontWeight.Medium
+                MonitorMetricTile(
+                    icon = Icons.Default.Schedule,
+                    label = if (isRecording) "Recording" else "Elapsed",
+                    value = recTimeText,
+                    accentColor = if (isRecording) MedicalRed else ClinicalTextSecondary,
+                    testTag = "tile_monitor_time",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MonitorMetricTile(
+                    icon = Icons.Default.Sensors,
+                    label = "Contact",
+                    value = contactLabel,
+                    accentColor = contactColor,
+                    testTag = "banner_live_signal_quality",
+                    modifier = Modifier.weight(1f)
+                )
+                MonitorMetricTile(
+                    icon = Icons.Default.BatteryChargingFull,
+                    label = "Battery",
+                    value = if (batteryPercent > 0) "$batteryPercent%" else "N/A",
+                    accentColor = batteryColor,
+                    testTag = "tile_monitor_battery",
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        // Recording Session Status Banner
-        if (isRecording) {
-            val recMins = recordingDurationSeconds / 60
-            val recSecs = recordingDurationSeconds % 60
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MedicalRed.copy(alpha = 0.08f))
-                    .border(BorderStroke(1.dp, MedicalRed.copy(alpha = 0.3f)), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.FiberManualRecord,
-                        contentDescription = "Recording Active",
-                        tint = MedicalRed,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Holter Background Recording Active",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MedicalRed
-                    )
-                }
-                Text(
-                    text = String.format(Locale.US, "%02d:%02d", recMins, recSecs),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MedicalRed
-                )
-            }
-        }
-
-        // Live Chest Strap Skin Contact & Motion/EMG Artifact Monitor
-        if (connectionState is BleConnectionState.Connected || signalQuality.state != SignalQualityState.UNKNOWN) {
-            val (sqColor, sqTitle, sqDesc) = when (signalQuality.state) {
-                SignalQualityState.POOR_SKIN_CONTACT -> Triple(
-                    MedicalRed,
-                    "Chest Strap Skin Contact Lost (Lead-Off)",
-                    "Moisten H10 electrodes and tighten chest strap. Pauses & ectopy gated during lead-off."
-                )
-                SignalQualityState.MOTION_ARTIFACT -> Triple(
-                    MedicalOrange,
-                    "Motion / Muscle EMG Artifact (${signalQuality.noiseLevelPercent}% noise)",
-                    "Noisy beats held from arrhythmia flags to prevent false PVC/VT alerts."
-                )
-                SignalQualityState.GOOD_CONTACT -> Triple(
-                    MedicalGreen,
-                    "Skin Contact OK (${signalQuality.cleanSignalPercent.toInt()}% Clean)",
-                    if (signalQuality.bleContactDetected == false) "BLE electrode check stabilizing"
-                    else "High-fidelity 130 Hz Polar H10 chest lead lock"
-                )
-                SignalQualityState.UNKNOWN -> Triple(
-                    MedicalTeal,
-                    "Acquiring Polar H10 Skin Contact",
-                    "Evaluating electrode impedance and baseline stability..."
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(sqColor.copy(alpha = 0.09f))
-                    .border(BorderStroke(1.dp, sqColor.copy(alpha = 0.38f)), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("banner_live_signal_quality"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = sqTitle,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = sqColor
-                    )
-                    Text(
-                        text = sqDesc,
-                        fontSize = 11.sp,
-                        color = ClinicalTextSecondary
-                    )
-                }
-            }
-        }
-
-        // Unclipped High-Performance Oscilloscope (expands cleanly for 60s 6-row & toolbars)
+        // Live Single-Lead ECG Canvas (calipers, gain & sweep speed tucked under "Tools")
         RealtimeEcgCanvas(
             buffer = liveBuffer,
             sampleRateHz = 130f,
@@ -489,51 +347,123 @@ fun OscilloscopeView(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // Clinical Stream Specs Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        // Large Primary "I feel something" Button
+        Button(
+            onClick = { onQuickMarkSymptom() },
+            colors = ButtonDefaults.buttonColors(containerColor = MedicalNavy),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .testTag("btn_snippet_record")
         ) {
+            Icon(
+                imageVector = Icons.Default.BookmarkBorder,
+                contentDescription = "Mark symptom now",
+                tint = Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "I feel something",
+                color = Color.White,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        // Secondary action to back-date an earlier symptom
+        OutlinedButton(
+            onClick = { showNewBackDateDialog = true },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("btn_log_earlier_symptom")
+        ) {
+            Icon(
+                imageVector = Icons.Default.Schedule,
+                contentDescription = "Log earlier symptom",
+                tint = MedicalNavy,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "Log earlier symptom",
+                color = MedicalNavy,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        // One-Tap Symptom Marked Confirmation with Add Details action
+        if (lastMarkedSymptom != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MedicalGreen.copy(alpha = 0.12f))
+                    .border(BorderStroke(1.dp, MedicalGreen.copy(alpha = 0.35f)), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "Sampling: 130 Hz",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = ClinicalTextSecondary
-                )
-                Text(
-                    text = "Filter: 0.5–40 Hz",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = ClinicalTextSecondary
-                )
-                Text(
-                    text = "Captured: ${liveSnapshots.size}",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (liveSnapshots.isNotEmpty()) MedicalRed else ClinicalTextSecondary
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = MedicalGreen,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Symptom saved with ECG strip (separate from PAC/PVC counts).",
+                        fontSize = 11.sp,
+                        color = MedicalGreen,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = { editingSymptom = lastMarkedSymptom },
+                    colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("btn_add_symptom_details")
+                ) {
+                    Text("Add Details", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
 
-        // Live Captured PVCs, PACs, SVTs & Lead Snapshots (always retained, PDF-exportable)
+        // Contact-loss hint only when strap contact is actually poor
+        if (connectionState is BleConnectionState.Connected && signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT) {
+            Text(
+                text = "Moisten H10 electrodes and tighten chest strap. Ectopy and pauses are paused during lead-off.",
+                fontSize = 11.sp,
+                color = MedicalRed,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MedicalRed.copy(alpha = 0.08f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
+
+        // Live Captured Arrhythmias
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -545,11 +475,11 @@ fun OscilloscopeView(
                             imageVector = Icons.Default.MedicalServices,
                             contentDescription = null,
                             tint = MedicalRed,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Live Captured PVCs, PACs & SVTs (${liveSnapshots.size})",
+                            text = "Captured Events (${liveSnapshots.size})",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = ClinicalTextPrimary
@@ -560,7 +490,7 @@ fun OscilloscopeView(
                         OutlinedButton(
                             onClick = onOpenAllSnapshots,
                             modifier = Modifier
-                                .height(40.dp)
+                                .height(48.dp)
                                 .testTag("btn_live_open_all_snapshots")
                         ) {
                             Text("View All", fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -571,9 +501,9 @@ fun OscilloscopeView(
                 if (liveSnapshots.isEmpty()) {
                     Text(
                         text = if (rhythmEvents.isEmpty()) {
-                            "Zero-miss monitoring active: every live PVC, PAC, SVT, Couplet, or Pause is automatically preserved here with a calibrated ECG lead snapshot ready for PDF export."
+                            "Detected PVC, PAC, SVT, couplet, and pause strips will appear here."
                         } else {
-                            "${rhythmEvents.size} rhythm event(s) logged; collecting lead snapshot buffer."
+                            "${rhythmEvents.size} event(s) logged; collecting lead snapshot buffer."
                         },
                         fontSize = 12.sp,
                         color = ClinicalTextSecondary,
@@ -589,6 +519,79 @@ fun OscilloscopeView(
                     }
                 }
             }
+        }
+
+        // Patient-Marked Symptoms (strictly separate from PAC/PVC/SVT arrhythmia counts)
+        if (symptoms.isNotEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Marked Symptoms (${symptoms.size})",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ClinicalTextPrimary
+                    )
+                    symptoms.take(5).forEach { entry ->
+                        SymptomRowCard(
+                            entry = entry,
+                            onEdit = { editingSymptom = entry },
+                            onDelete = { onDeleteSymptom(entry.id) },
+                            onInspectStrip = { onInspectSymptomInStrip(entry) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonitorMetricTile(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    accentColor: Color,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(ClinicalSurface)
+            .border(BorderStroke(1.dp, ClinicalBorder), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = accentColor,
+            modifier = Modifier.size(18.dp)
+        )
+        Column {
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                color = ClinicalTextSecondary,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = value,
+                fontSize = 14.sp,
+                color = ClinicalTextPrimary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
         }
     }
 }

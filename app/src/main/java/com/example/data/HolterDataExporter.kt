@@ -28,7 +28,9 @@ data class HolterExportResult(
     val ecgRows: Int,
     val accRows: Int,
     val hrRows: Int,
-    val usedPublicDocuments: Boolean
+    val usedPublicDocuments: Boolean,
+    val gapsFileName: String? = null,
+    val gapRows: Int = 0
 )
 
 /**
@@ -105,6 +107,16 @@ object HolterDataExporter {
         val hrRows = FileOutputStream(File(sessionDir, hrName)).use { out ->
             streamHrCsv(out, repository, session.sessionId)
         }
+        val gapCount = repository.getGapCount(session.sessionId)
+        var gapsFileName: String? = null
+        var gapRows = 0
+        if (gapCount > 0) {
+            val gName = "GAPS_${fileTs}.csv"
+            gapRows = FileOutputStream(File(sessionDir, gName)).use { out ->
+                streamGapsCsv(out, repository, session.sessionId)
+            }
+            gapsFileName = gName
+        }
 
         return HolterExportResult(
             folderDisplayPath = sessionDir.absolutePath,
@@ -115,7 +127,9 @@ object HolterDataExporter {
             ecgRows = ecgRows,
             accRows = accRows,
             hrRows = hrRows,
-            usedPublicDocuments = false
+            usedPublicDocuments = false,
+            gapsFileName = gapsFileName,
+            gapRows = gapRows
         )
     }
 
@@ -142,6 +156,15 @@ object HolterDataExporter {
             val hrOk = writeMediaStoreCsv(context, relPath, hrName) { out ->
                 hrRows = runBlocking { streamHrCsv(out, repository, sessionId) }
             }
+            var gapsFileName: String? = null
+            var gapRows = 0
+            if (repository.getGapCount(sessionId) > 0) {
+                val gName = ecgName.replaceFirst("ECG_", "GAPS_")
+                val gapsOk = writeMediaStoreCsv(context, relPath, gName) { out ->
+                    gapRows = runBlocking { streamGapsCsv(out, repository, sessionId) }
+                }
+                if (gapsOk) gapsFileName = gName
+            }
             if (ecgOk && accOk && hrOk) {
                 HolterExportResult(
                     folderDisplayPath = "Documents/$ROOT_FOLDER_NAME/$dateFolder/",
@@ -152,7 +175,9 @@ object HolterDataExporter {
                     ecgRows = ecgRows,
                     accRows = accRows,
                     hrRows = hrRows,
-                    usedPublicDocuments = true
+                    usedPublicDocuments = true,
+                    gapsFileName = gapsFileName,
+                    gapRows = gapRows
                 )
             } else {
                 null
@@ -191,21 +216,22 @@ object HolterDataExporter {
                     }
                 }
             } else {
-                val legacy = repository.getDataPointsForSession(sessionId)
-                for (p in legacy) {
-                    val raw = if (p.rawMicrovolts.isFinite()) p.rawMicrovolts else 0f
-                    val flt = if (p.filteredMv.isFinite()) p.filteredMv else 0f
-                    w.write(
-                        String.format(
-                            Locale.US,
-                            "%d,%s,%.2f,%.4f\n",
-                            p.timestampMs,
-                            isoFmt.format(Date(p.timestampMs)),
-                            raw,
-                            flt
+                repository.forEachLegacyDataPointPage(sessionId, pageSize = 2000) { page ->
+                    for (p in page) {
+                        val raw = if (p.rawMicrovolts.isFinite()) p.rawMicrovolts else 0f
+                        val flt = if (p.filteredMv.isFinite()) p.filteredMv else 0f
+                        w.write(
+                            String.format(
+                                Locale.US,
+                                "%d,%s,%.2f,%.4f\n",
+                                p.timestampMs,
+                                isoFmt.format(Date(p.timestampMs)),
+                                raw,
+                                flt
+                            )
                         )
-                    )
-                    rowCount++
+                        rowCount++
+                    }
                 }
             }
         }
@@ -267,6 +293,36 @@ object HolterDataExporter {
                             isoFmt.format(Date(s.timestampMs)),
                             s.heartRateBpm,
                             contactText
+                        )
+                    )
+                    rowCount++
+                }
+            }
+        }
+        return rowCount
+    }
+
+    private suspend fun streamGapsCsv(
+        out: OutputStream,
+        repository: EcgRepository,
+        sessionId: String
+    ): Int {
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US)
+        var rowCount = 0
+        BufferedWriter(OutputStreamWriter(out, StandardCharsets.UTF_8)).use { w ->
+            w.write("start_timestamp_ms,start_iso,end_timestamp_ms,end_iso,duration_ms,reason\n")
+            repository.forEachGapPage(sessionId, pageSize = 500) { page ->
+                for (g in page) {
+                    w.write(
+                        String.format(
+                            Locale.US,
+                            "%d,%s,%d,%s,%d,%s\n",
+                            g.startTimestampMs,
+                            isoFmt.format(Date(g.startTimestampMs)),
+                            g.endTimestampMs,
+                            isoFmt.format(Date(g.endTimestampMs)),
+                            g.durationMs,
+                            g.reason
                         )
                     )
                     rowCount++

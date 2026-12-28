@@ -25,10 +25,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -52,6 +48,7 @@ import com.example.ble.RootKeepAliveManager
 import com.example.ui.AppTab
 import com.example.ui.MainViewModel
 import kotlinx.coroutines.launch
+import com.example.ui.components.AdvancedSettingsDialog
 import com.example.ui.components.ClinicalBottomNavigation
 import com.example.ui.components.ClinicalTopBar
 import com.example.ui.components.PermissionsGuardDialog
@@ -185,7 +182,6 @@ fun MainAppScreen(viewModel: MainViewModel) {
     val svebCount by viewModel.svebCount.collectAsState()
     val vebCount by viewModel.vebCount.collectAsState()
     val totalExtrasystoles by viewModel.totalExtrasystoles.collectAsState()
-    val extrapolationPerDay by viewModel.extrapolationPerDay.collectAsState()
     val sessionTimestamp by viewModel.sessionTimestamp.collectAsState()
     val sessionDuration by viewModel.sessionDurationText.collectAsState()
 
@@ -195,6 +191,8 @@ fun MainAppScreen(viewModel: MainViewModel) {
     val beatAnnotations by viewModel.beatAnnotations.collectAsState()
     val windowSignal by viewModel.windowSignal.collectAsState()
     val windowAnnotations by viewModel.windowAnnotations.collectAsState()
+    val windowTimestamps by viewModel.windowTimestamps.collectAsState()
+    val windowGaps by viewModel.windowGaps.collectAsState()
     val hrHistory by viewModel.hrHistory.collectAsState()
 
     val liveBuffer by viewModel.liveOscilloscopeBuffer.collectAsState()
@@ -210,6 +208,8 @@ fun MainAppScreen(viewModel: MainViewModel) {
     val rhythmEvents by viewModel.rhythmEvents.collectAsState()
     val capturedArrhythmias by viewModel.capturedArrhythmias.collectAsState()
     val holterReport by viewModel.holterReport.collectAsState()
+    val symptoms by viewModel.symptoms.collectAsState()
+    val lastMarkedSymptom by viewModel.lastMarkedSymptom.collectAsState()
     val signalQuality by viewModel.signalQuality.collectAsState()
     val stHistory by viewModel.stHistory.collectAsState()
     val stEvents by viewModel.stEvents.collectAsState()
@@ -224,6 +224,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
     var hasNotificationPerm by remember { mutableStateOf(context.hasNotificationPermission()) }
     var rootKeepAliveState by remember { mutableStateOf(RootKeepAliveManager.getCurrentState(context)) }
     var showPermissionsGuardDialog by remember { mutableStateOf(false) }
+    var showAdvancedSettingsDialog by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -376,12 +377,13 @@ fun MainAppScreen(viewModel: MainViewModel) {
         }
     }
 
+    val allSurvivalPermsOk = hasBluetoothPerms && hasNotificationPerm && isIgnoringBatteryOptimizations
+
     if (showPermissionsGuardDialog) {
         PermissionsGuardDialog(
             hasBluetoothPermission = hasBluetoothPerms,
             hasNotificationPermission = hasNotificationPerm,
             isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-            rootKeepAliveState = rootKeepAliveState,
             onRequestBluetooth = {
                 startScanAfterBleGrant = false
                 blePermissionLauncher.launch(context.requiredBluetoothPermissionArray())
@@ -394,6 +396,18 @@ fun MainAppScreen(viewModel: MainViewModel) {
             onRequestBatteryOptimization = {
                 context.requestDisableBatteryOptimizations()
             },
+            onOpenAppSettings = {
+                context.openAppDetailsSettings()
+            },
+            onDismiss = { showPermissionsGuardDialog = false }
+        )
+    }
+
+    if (showAdvancedSettingsDialog) {
+        AdvancedSettingsDialog(
+            rootKeepAliveState = rootKeepAliveState,
+            allSurvivalPermissionsGranted = allSurvivalPermsOk,
+            onOpenPermissionsGuard = { showPermissionsGuardDialog = true },
             onEnableRootKeepAlive = {
                 rootKeepAliveState = rootKeepAliveState.copy(isBusy = true, statusMessage = "Requesting root permission...")
                 coroutineScope.launch {
@@ -409,65 +423,27 @@ fun MainAppScreen(viewModel: MainViewModel) {
             onOpenAppSettings = {
                 context.openAppDetailsSettings()
             },
-            onDismiss = { showPermissionsGuardDialog = false }
+            onDismiss = { showAdvancedSettingsDialog = false }
         )
     }
-
-    val allSurvivalPermsOk = hasBluetoothPerms && hasNotificationPerm && isIgnoringBatteryOptimizations
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = ClinicalBg,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            Column {
-                ClinicalTopBar(
-                    connectionState = connectionState,
-                    batteryPercent = batteryLevel,
-                    heartRateBpm = heartRate,
-                    recordingDurationSeconds = recordingDuration,
-                    isRecording = isRecording,
-                    onToggleConnection = triggerBluetoothConnect,
-                    onOpenRecordings = { viewModel.selectTab(AppTab.SAVED_RECORDINGS) },
-                    onNewDetection = { viewModel.analyzeFromBeginning() },
-                    onToggleRecording = { viewModel.toggleRecording() },
-                    allSurvivalPermissionsGranted = allSurvivalPermsOk,
-                    onOpenPermissionsGuard = { showPermissionsGuardDialog = true },
-                    signalQuality = signalQuality,
-                    modifier = Modifier.statusBarsPadding()
-                )
-
-                TabRow(
-                    selectedTabIndex = if (selectedTab == AppTab.LIVE_OSCILLOSCOPE) 0 else 1,
-                    containerColor = ClinicalSurface,
-                    contentColor = MedicalTeal,
-                    indicator = { tabPositions ->
-                        TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier.tabIndicatorOffset(
-                                currentTabPosition = tabPositions[if (selectedTab == AppTab.LIVE_OSCILLOSCOPE) 0 else 1]
-                            ),
-                            color = MedicalTeal
-                        )
-                    }
-                ) {
-                    Tab(
-                        selected = selectedTab == AppTab.LIVE_OSCILLOSCOPE,
-                        onClick = { viewModel.selectTab(AppTab.LIVE_OSCILLOSCOPE) },
-                        text = { Text("Live ECG Stream", fontWeight = FontWeight.Bold) },
-                        modifier = Modifier.testTag("top_mode_live")
-                    )
-                    Tab(
-                        selected = selectedTab != AppTab.LIVE_OSCILLOSCOPE,
-                        onClick = {
-                            if (selectedTab == AppTab.LIVE_OSCILLOSCOPE) {
-                                viewModel.selectTab(AppTab.PERIODIC)
-                            }
-                        },
-                        text = { Text("Analysis & Holter", fontWeight = FontWeight.Bold) },
-                        modifier = Modifier.testTag("top_mode_analysis")
-                    )
-                }
-            }
+            ClinicalTopBar(
+                connectionState = connectionState,
+                recordingDurationSeconds = recordingDuration,
+                isRecording = isRecording,
+                onToggleConnection = triggerBluetoothConnect,
+                onToggleRecording = { viewModel.toggleRecording() },
+                allSurvivalPermissionsGranted = allSurvivalPermsOk,
+                onOpenPermissionsGuard = { showPermissionsGuardDialog = true },
+                onOpenAdvancedSettings = { showAdvancedSettingsDialog = true },
+                signalQuality = signalQuality,
+                modifier = Modifier.statusBarsPadding()
+            )
         },
         bottomBar = {
             ClinicalBottomNavigation(
@@ -486,6 +462,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
                     OscilloscopeView(
                         liveBuffer = liveBuffer,
                         heartRateBpm = heartRate,
+                        batteryPercent = batteryLevel,
                         isPaused = isLivePaused,
                         isRecording = isRecording,
                         recordingDurationSeconds = recordingDuration,
@@ -512,7 +489,19 @@ fun MainAppScreen(viewModel: MainViewModel) {
                             viewModel.exportSnapshotPdf(context, snap, openOrShare = false)
                         },
                         onOpenSnapshotInStrip = { snap -> viewModel.jumpToSnapshot(snap) },
-                        onOpenAllSnapshots = { viewModel.selectTab(AppTab.ARRHYTHMIA_SNAPSHOTS) }
+                        onOpenAllSnapshots = { viewModel.selectTab(AppTab.ARRHYTHMIA_SNAPSHOTS) },
+                        symptoms = symptoms,
+                        lastMarkedSymptom = lastMarkedSymptom,
+                        onQuickMarkSymptom = { viewModel.bookmarkSymptomSnippet() },
+                        onAddBackDatedSymptom = { tag, notes, severity, ts ->
+                            viewModel.addBackDatedSymptom(tag, notes, severity, ts)
+                        },
+                        onUpdateSymptom = { entry, tag, notes, severity, ts ->
+                            viewModel.updateSymptomEntry(entry, tag, notes, severity, ts)
+                        },
+                        onDeleteSymptom = { id -> viewModel.deleteSymptomEntry(id) },
+                        onDismissLastMarkedSymptom = { viewModel.clearLastMarkedSymptom() },
+                        onInspectSymptomInStrip = { entry -> viewModel.jumpToSymptom(entry) }
                     )
                 }
                 AppTab.PERIODIC -> {
@@ -520,7 +509,6 @@ fun MainAppScreen(viewModel: MainViewModel) {
                         svebCount = svebCount,
                         vebCount = vebCount,
                         totalExtrasystoles = totalExtrasystoles,
-                        extrapolationPerDay = extrapolationPerDay,
                         sessionTimestamp = sessionTimestamp,
                         sessionDuration = sessionDuration,
                         rhythmEvents = rhythmEvents,
@@ -544,15 +532,18 @@ fun MainAppScreen(viewModel: MainViewModel) {
                     )
                 }
                 AppTab.ECG_STRIP -> {
-                    val activeSignal = if (windowSignal.isNotEmpty()) {
+                    val activeSignal = if (windowSignal.isNotEmpty() || windowGaps.isNotEmpty()) {
                         windowSignal
                     } else {
                         if (detailViewState.baselineCorrectionEnabled) correctedSignal else rawSignal
                     }
-                    val activeAnnotations = if (windowAnnotations.isNotEmpty()) windowAnnotations else beatAnnotations
+                    val activeTimestamps = if (windowSignal.isNotEmpty() || windowGaps.isNotEmpty()) windowTimestamps else LongArray(0)
+                    val activeAnnotations = if (windowAnnotations.isNotEmpty() || windowGaps.isNotEmpty()) windowAnnotations else beatAnnotations
                     DetailStripView(
                         viewState = detailViewState,
                         signal = activeSignal,
+                        sampleTimestamps = activeTimestamps,
+                        gaps = windowGaps,
                         beatAnnotations = activeAnnotations,
                         hrHistory = hrHistory,
                         sessionTimestamp = sessionTimestamp,
@@ -586,7 +577,16 @@ fun MainAppScreen(viewModel: MainViewModel) {
                         },
                         onInspectFullStrip = { snap -> viewModel.jumpToSnapshot(snap) },
                         onViewAllSnapshots = { viewModel.selectTab(AppTab.ARRHYTHMIA_SNAPSHOTS) },
-                        onBack = { viewModel.selectTab(AppTab.PERIODIC) }
+                        onBack = { viewModel.selectTab(AppTab.PERIODIC) },
+                        symptoms = symptoms,
+                        onAddBackDatedSymptom = { tag, notes, severity, ts ->
+                            viewModel.addBackDatedSymptom(tag, notes, severity, ts)
+                        },
+                        onUpdateSymptom = { entry, tag, notes, severity, ts ->
+                            viewModel.updateSymptomEntry(entry, tag, notes, severity, ts)
+                        },
+                        onDeleteSymptom = { id -> viewModel.deleteSymptomEntry(id) },
+                        onInspectSymptomInStrip = { entry -> viewModel.jumpToSymptom(entry) }
                     )
                 }
                 AppTab.ARRHYTHMIA_SNAPSHOTS -> {
@@ -616,7 +616,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
                         },
                         lastExportFolder = lastHolterExportFolder,
                         onExportCurrentFolder = { viewModel.exportCurrentHolterFolder() },
-                        onBack = { viewModel.selectTab(AppTab.PERIODIC) }
+                        onBack = null
                     )
                 }
                 AppTab.HRV -> {

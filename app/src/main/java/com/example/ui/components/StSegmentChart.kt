@@ -91,7 +91,7 @@ fun StSegmentChart(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "ST-Segment Deviation Trend (J+60 / J+80)",
+                        text = "ST-Segment Trend (trend only)",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = ClinicalTextPrimary
@@ -108,6 +108,13 @@ fun StSegmentChart(
                     color = if (isAbnormal) MedicalRed else MedicalGreen
                 )
             }
+
+            Text(
+                text = "Single-lead trend only — not diagnostic for ischemia. Confirm ST changes on a 12-lead ECG.",
+                fontSize = 11.sp,
+                color = ClinicalTextSecondary,
+                modifier = Modifier.testTag("label_st_trend_only")
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

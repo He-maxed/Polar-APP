@@ -87,6 +87,9 @@ class PolarH10BleManager(private val context: Context) {
     private var scanWatchdogJob: Job? = null
     private var reconnectWatchdogJob: Job? = null
     private val liveFilter = EcgFilter.LiveFilter(fs = 130f, hpCutoffHz = 0.5f, lpCutoffHz = 40f)
+    private val ecgClockAligner = PolarTimestampConverter.ClockAligner()
+    @Volatile
+    private var prevPmdFrameLastTsNs: Long? = null
 
     // Serialized GATT operation queue to prevent Android GATT dropping parallel requests
     private val gattQueue = ArrayDeque<() -> Unit>()
@@ -296,6 +299,8 @@ class PolarH10BleManager(private val context: Context) {
                 _batteryLevel.value = 0
                 _skinContactStatus.value = null
                 liveFilter.reset()
+                ecgClockAligner.reset()
+                prevPmdFrameLastTsNs = null
                 if (!userInitiatedDisconnect) {
                     _connectionState.value = BleConnectionState.Connecting("$connectedDeviceName (Rescanning)")
                     scheduleRescanCycle(delayMs = 1500L)
@@ -540,8 +545,16 @@ class PolarH10BleManager(private val context: Context) {
         val sampleCount = (data.size - 10) / 3
         if (sampleCount <= 0) return
 
-        val now = System.currentTimeMillis()
-        val sampleIntervalMs = 1000.0 / 130.0 // 7.6923 ms per sample at 130 Hz
+        val arrivalWallMs = System.currentTimeMillis()
+        val frameLastTsNs = PolarTimestampConverter.readLittleEndianUInt64(data, offset = 1)
+        val sampleTimestampsNs = PolarTimestampConverter.reconstructPmdFrameSampleTimestampsNs(
+            frameLastTsNs = frameLastTsNs,
+            prevFrameLastTsNs = prevPmdFrameLastTsNs,
+            sampleCount = sampleCount,
+            nominalRateHz = 130.0
+        )
+        prevPmdFrameLastTsNs = frameLastTsNs
+
         val batch = ArrayList<EcgSample>(sampleCount)
 
         for (i in 0 until sampleCount) {
@@ -555,8 +568,7 @@ class PolarH10BleManager(private val context: Context) {
             // Convert µV to mV (1000 µV = 1.0 mV) and pass through clinical filter
             val filteredMv = liveFilter.step(uV / 1000f)
 
-            // The packet timestamp represents the time of the LAST sample in the packet
-            val sampleTimeMs = now - ((sampleCount - 1 - i) * sampleIntervalMs).toLong()
+            val sampleTimeMs = ecgClockAligner.toUnixMs(sampleTimestampsNs[i], arrivalWallMs)
             batch.add(EcgSample(sampleTimeMs, uV, filteredMv))
         }
 
@@ -600,6 +612,8 @@ class PolarH10BleManager(private val context: Context) {
         _batteryLevel.value = 0
         _skinContactStatus.value = null
         liveFilter.reset()
+        ecgClockAligner.reset()
+        prevPmdFrameLastTsNs = null
     }
 
     @SuppressLint("MissingPermission")

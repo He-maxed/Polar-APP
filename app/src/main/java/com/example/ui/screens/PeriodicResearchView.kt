@@ -23,10 +23,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -92,7 +92,6 @@ fun PeriodicResearchView(
     svebCount: Int,
     vebCount: Int,
     totalExtrasystoles: Int,
-    extrapolationPerDay: Int,
     sessionTimestamp: String,
     sessionDuration: String,
     rhythmEvents: List<RhythmEvent>,
@@ -152,6 +151,20 @@ fun PeriodicResearchView(
                     .weight(1f)
                     .testTag("chip_source_saved")
             )
+            OutlinedButton(
+                onClick = onSearchFromBeginning,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("btn_review_reanalyze")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Re-analyze",
+                    tint = MedicalTeal,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
 
         // Logical Clinical Sub-Navigation: Holter Report & Captured Snapshots
@@ -294,39 +307,6 @@ fun PeriodicResearchView(
                         bgColor = TotalGrayBg,
                         textColor = TotalGrayText,
                         modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(SvebBlueBg)
-                        .border(1.dp, MedicalBlue.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.CalendarToday,
-                            contentDescription = null,
-                            tint = MedicalBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Extrapolated 24h Burden:",
-                            fontSize = 12.sp,
-                            color = ClinicalTextSecondary
-                        )
-                    }
-                    val hasSufficientForExtrap = hasAnalyzedData && (holterReport?.durationSeconds ?: 0L) >= 60L
-                    Text(
-                        text = if (hasSufficientForExtrap) "$extrapolationPerDay / 24h" else "Data unavailable",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = SvebBlueText
                     )
                 }
 

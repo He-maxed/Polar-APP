@@ -1,0 +1,261 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ble.RootKeepAliveState
+import com.example.ui.theme.ClinicalBorder
+import com.example.ui.theme.ClinicalCardBg
+import com.example.ui.theme.ClinicalTextPrimary
+import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.MedicalGreen
+import com.example.ui.theme.MedicalOrange
+import com.example.ui.theme.MedicalTeal
+
+/**
+ * Advanced Settings Dialog containing optional Root / KernelSU / Magisk keep-alive guard
+ * and direct access to system app settings.
+ */
+@Composable
+fun AdvancedSettingsDialog(
+    rootKeepAliveState: RootKeepAliveState,
+    allSurvivalPermissionsGranted: Boolean,
+    onOpenPermissionsGuard: () -> Unit,
+    onEnableRootKeepAlive: () -> Unit,
+    onDisableRootKeepAlive: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = "Advanced Settings",
+                    tint = MedicalTeal,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Advanced Settings",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = ClinicalTextPrimary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Standard background permissions status summary
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ClinicalCardBg)
+                        .border(
+                            BorderStroke(1.dp, if (allSurvivalPermissionsGranted) MedicalGreen.copy(alpha = 0.35f) else ClinicalBorder),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Background Permissions",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ClinicalTextPrimary
+                        )
+                        Text(
+                            text = if (allSurvivalPermissionsGranted) {
+                                "Bluetooth, notifications, and battery exemption are active."
+                            } else {
+                                "Some background permissions are missing."
+                            },
+                            fontSize = 11.sp,
+                            color = if (allSurvivalPermissionsGranted) MedicalGreen else MedicalOrange,
+                            lineHeight = 14.sp
+                        )
+                    }
+                    if (!allSurvivalPermissionsGranted) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                onOpenPermissionsGuard()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("btn_adv_open_perms")
+                        ) {
+                            Text("Review", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // Optional Root / KernelSU / Magisk Keep-Alive Guard
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ClinicalCardBg)
+                        .border(
+                            BorderStroke(
+                                1.dp,
+                                when {
+                                    rootKeepAliveState.isEnabled -> MedicalGreen.copy(alpha = 0.4f)
+                                    rootKeepAliveState.rootAvailable -> MedicalOrange.copy(alpha = 0.45f)
+                                    else -> ClinicalBorder
+                                }
+                            ),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(12.dp)
+                        .testTag("section_advanced_root_guard"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (rootKeepAliveState.isEnabled) Icons.Default.CheckCircle else Icons.Default.Security,
+                                contentDescription = "Optional Root Keep-Alive Guard",
+                                tint = when {
+                                    rootKeepAliveState.isEnabled -> MedicalGreen
+                                    rootKeepAliveState.rootAvailable -> MedicalOrange
+                                    else -> ClinicalTextSecondary
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Root / KSU / Magisk Guard",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ClinicalTextPrimary
+                                )
+                                Text(
+                                    text = rootKeepAliveState.statusMessage,
+                                    fontSize = 11.sp,
+                                    color = ClinicalTextSecondary,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+                        if (rootKeepAliveState.isEnabled) {
+                            OutlinedButton(
+                                onClick = onDisableRootKeepAlive,
+                                enabled = !rootKeepAliveState.isBusy,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("btn_perm_root_disable")
+                            ) {
+                                Text("Disable", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Button(
+                                onClick = onEnableRootKeepAlive,
+                                enabled = !rootKeepAliveState.isBusy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (rootKeepAliveState.rootAvailable) MedicalOrange else MedicalTeal
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("btn_perm_root_enable")
+                            ) {
+                                Text(
+                                    text = if (rootKeepAliveState.isBusy) "..." else "Enable",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Optional for rooted devices only. Standard non-root mode uses Android's foreground service and wake lock. Root guard additionally applies Doze, AppOps, and OOM protection if you enable it.",
+                        fontSize = 11.sp,
+                        color = ClinicalTextSecondary,
+                        lineHeight = 15.sp
+                    )
+                }
+
+                Text(
+                    text = "Notice: This app provides automated estimates and trends only. Reports are not clinician-reviewed.",
+                    fontSize = 11.sp,
+                    color = ClinicalTextSecondary,
+                    lineHeight = 15.sp
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("btn_adv_done")
+            ) {
+                Text("Done", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onOpenAppSettings,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("btn_adv_app_settings")
+            ) {
+                Text("App Settings")
+            }
+        }
+    )
+}

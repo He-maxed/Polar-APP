@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 /**
  * Official Polar BLE SDK Wrapper for Polar H10 heart rate & ECG sensors.
@@ -51,6 +52,8 @@ class PolarBleSdkWrapper(private val context: Context) {
     private var scanTimeoutJob: Job? = null
 
     private val liveFilter = EcgFilter.LiveFilter(fs = 130f, hpCutoffHz = 0.5f, lpCutoffHz = 40f)
+    private val ecgClockAligner = PolarTimestampConverter.ClockAligner()
+    private val accClockAligner = PolarTimestampConverter.ClockAligner()
 
     private val _connectionState = MutableStateFlow<BleConnectionState>(BleConnectionState.Disconnected)
     val connectionState: StateFlow<BleConnectionState> = _connectionState.asStateFlow()
@@ -158,6 +161,9 @@ class PolarBleSdkWrapper(private val context: Context) {
                     connectedWallMs = System.currentTimeMillis()
                     lastEcgSampleWallMs = 0L
                     rememberDesiredDevice(polarDeviceInfo.deviceId, name)
+                    ecgClockAligner.reset()
+                    accClockAligner.reset()
+                    syncDeviceClockSafely(polarDeviceInfo.deviceId)
                     _connectionState.value = BleConnectionState.Connected(name, isStreaming = false)
                     startStreamWatchdog(polarDeviceInfo.deviceId)
                 }
@@ -172,6 +178,8 @@ class PolarBleSdkWrapper(private val context: Context) {
                     _batteryLevel.value = 0
                     _skinContactStatus.value = null
                     liveFilter.reset()
+                    ecgClockAligner.reset()
+                    accClockAligner.reset()
                     if (!userInitiatedDisconnect) {
                         if (lastDesiredDeviceId == null && polarDeviceInfo.deviceId.isNotBlank()) {
                             lastDesiredDeviceId = polarDeviceInfo.deviceId
@@ -481,6 +489,22 @@ class PolarBleSdkWrapper(private val context: Context) {
         _batteryLevel.value = 0
         _skinContactStatus.value = null
         liveFilter.reset()
+        ecgClockAligner.reset()
+        accClockAligner.reset()
+    }
+
+    private fun syncDeviceClockSafely(deviceId: String) {
+        try {
+            val d = api.setLocalTime(deviceId, Calendar.getInstance())
+                .subscribeOn(Schedulers.io())
+                .subscribe(
+                    { Log.i(TAG, "Synchronized Polar H10 hardware clock for $deviceId") },
+                    { err -> Log.w(TAG, "setLocalTime unavailable on $deviceId (will anchor clock offset): ${err.localizedMessage}") }
+                )
+            disposables.add(d)
+        } catch (e: Exception) {
+            Log.w(TAG, "setLocalTime skipped safely: ${e.message}")
+        }
     }
 
     /**
@@ -595,12 +619,13 @@ class PolarBleSdkWrapper(private val context: Context) {
         try {
             val samples = data.samples
             if (samples.isEmpty()) return
-            val now = System.currentTimeMillis()
-            val count = samples.size
-            val intervalMs = 1000.0 / 50.0
-            for (i in 0 until count) {
-                val s = samples[i]
-                val ts = now - ((count - 1 - i) * intervalMs).toLong()
+            val arrivalWallMs = System.currentTimeMillis()
+            for (s in samples) {
+                val ts = if (s.timeStamp != 0L) {
+                    accClockAligner.toUnixMs(s.timeStamp, arrivalWallMs)
+                } else {
+                    accClockAligner.toUnixMs(data.timeStamp, arrivalWallMs)
+                }
                 _liveAccFlow.tryEmit(AccSample(timestampMs = ts, xMg = s.x, yMg = s.y, zMg = s.z))
             }
         } catch (e: Exception) {
@@ -621,18 +646,20 @@ class PolarBleSdkWrapper(private val context: Context) {
             val samples = polarEcgData.samples
             if (samples.isEmpty()) return
 
-            val now = System.currentTimeMillis()
-            lastEcgSampleWallMs = now
-            val sampleIntervalMs = 1000.0 / 130.0
+            val arrivalWallMs = System.currentTimeMillis()
+            lastEcgSampleWallMs = arrivalWallMs
             val count = samples.size
             val batch = ArrayList<EcgSample>(count)
 
-            for (i in 0 until count) {
-                val s = samples[i]
+            for (s in samples) {
                 val uV = s.voltage.toFloat()
                 if (!uV.isFinite()) continue
                 val filteredMv = liveFilter.step(uV / 1000f)
-                val sampleTimeMs = now - ((count - 1 - i) * sampleIntervalMs).toLong()
+                val sampleTimeMs = if (s.timeStamp != 0L) {
+                    ecgClockAligner.toUnixMs(s.timeStamp, arrivalWallMs)
+                } else {
+                    ecgClockAligner.toUnixMs(polarEcgData.timeStamp, arrivalWallMs)
+                }
                 batch.add(EcgSample(sampleTimeMs, uV, filteredMv))
             }
 

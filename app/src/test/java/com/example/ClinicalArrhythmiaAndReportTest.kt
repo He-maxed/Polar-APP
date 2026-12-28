@@ -13,13 +13,16 @@ import com.example.dsp.HrvCalculator
 import com.example.dsp.QrsDetector
 import com.example.dsp.SignalQualityAnalyzer
 import com.example.dsp.WaveAnalyzer
+import com.example.model.BeatAnnotation
 import com.example.model.BeatType
 import com.example.model.EcgSample
 import com.example.model.RhythmEventType
 import com.example.model.SignalQualityState
+import com.example.model.WaveAnalysisResult
 import com.example.report.HolterPdfExporter
 import com.example.ui.MainViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -752,5 +755,56 @@ class ClinicalArrhythmiaAndReportTest {
         )
         assertEquals(0, report.extrapolationPer24h)
         assertEquals(0f, report.cleanSignalPercent, 0.001f)
+    }
+
+    @Test
+    fun testReportHonestLabelsAndNo24hExtrapolation() {
+        val startMs = 1_700_000_000_000L
+        val beats = listOf(
+            BeatAnnotation(0, startMs + 1000L, BeatType.NORMAL, 800f, 88f, 0.02f, 1.1f),
+            BeatAnnotation(1, startMs + 1800L, BeatType.VEB, 520f, 140f, -0.05f, 1.5f),
+            BeatAnnotation(2, startMs + 2800L, BeatType.NORMAL, 1000f, 88f, 0.02f, 1.1f)
+        )
+        val wave = WaveAnalysisResult(
+            qrsDurationMs = 92f,
+            prIntervalMs = 160f,
+            qtIntervalMs = 380f,
+            qtcBazettMs = 420f,
+            stLevelMicrovolts = 25f,
+            st80Microvolts = 30f,
+            rAmplitudeMicrovolts = 1100f,
+            pWaveDurationMs = 95f,
+            items = emptyList(),
+            sampleBeats = emptyList(),
+            averageMorphology = FloatArray(0)
+        )
+        val report = HolterReportBuilder.build(
+            sessionTitle = "Honest Labeling Check",
+            startTimestampMs = startMs,
+            durationSeconds = 300L,
+            sampleRateHz = fs,
+            annotations = beats,
+            events = emptyList(),
+            snapshots = emptyList(),
+            waveAnalysis = wave,
+            hrvResult = null,
+            hrHistory = listOf(startMs + 1000L to 75),
+            fullSignal = FloatArray(0)
+        )
+        assertEquals(0, report.extrapolationPer24h)
+        val joined = report.clinicalFindings.joinToString("\n").lowercase()
+        assertFalse("Should not mention 24h extrapolation: $joined", joined.contains("extrapolat"))
+        assertTrue("ST must be labeled trend only: $joined", joined.contains("trend only"))
+        assertTrue("Intervals must be labeled estimates: $joined", joined.contains("interval estimates"))
+        assertTrue("Report must be labeled not clinician-reviewed: $joined", joined.contains("not clinician-reviewed"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pdfFile = HolterPdfExporter.exportHolterReportPdf(context, report)
+        val pdfText = pdfFile.readBytes().toString(Charsets.ISO_8859_1)
+        assertTrue("PDF header must flag not clinician-reviewed", pdfText.contains("NOT CLINICIAN-REVIEWED"))
+        assertTrue("PDF must label ST as trend only", pdfText.contains("TREND ONLY"))
+        assertTrue("PDF must label intervals as estimates", pdfText.contains("est."))
+        assertFalse("PDF must not show 24h ectopy extrapolation", pdfText.contains("24h Ectopy Extrap"))
+        pdfFile.delete()
     }
 }

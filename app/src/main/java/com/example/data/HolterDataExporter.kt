@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import android.util.Log
 import com.example.model.AccSample
 import com.example.model.HrLogSample
+import kotlinx.coroutines.runBlocking
 import java.io.BufferedWriter
 import java.io.File
 import java.io.FileOutputStream
@@ -55,6 +56,224 @@ object HolterDataExporter {
     internal fun buildFileTimestamp(timestampMs: Long): String {
         val safeTs = if (timestampMs > 0L) timestampMs else System.currentTimeMillis()
         return SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date(safeTs))
+    }
+
+    /**
+     * Streams a persisted session directly from Room chunks (or legacy v2 ecg_data_points)
+     * into ECG_, ACC_, and HR_ CSV files without loading the entire 24-48 h recording into RAM.
+     */
+    suspend fun exportSessionFromRepository(
+        context: Context,
+        repository: EcgRepository,
+        session: RecordingSessionEntity
+    ): HolterExportResult {
+        val dateFolder = buildDateFolder(session.startTimestampMs)
+        val fileTs = buildFileTimestamp(session.startTimestampMs)
+        val ecgName = "ECG_${fileTs}.csv"
+        val accName = "ACC_${fileTs}.csv"
+        val hrName = "HR_${fileTs}.csv"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val res = tryExportStreamingViaMediaStore(context, repository, session.sessionId, dateFolder, ecgName, accName, hrName)
+            if (res != null) return res
+        }
+
+        val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir
+        return exportSessionFromRepositoryToDirectory(baseDir, repository, session)
+    }
+
+    internal suspend fun exportSessionFromRepositoryToDirectory(
+        rootParentDir: File,
+        repository: EcgRepository,
+        session: RecordingSessionEntity
+    ): HolterExportResult {
+        val dateFolder = buildDateFolder(session.startTimestampMs)
+        val fileTs = buildFileTimestamp(session.startTimestampMs)
+        val ecgName = "ECG_${fileTs}.csv"
+        val accName = "ACC_${fileTs}.csv"
+        val hrName = "HR_${fileTs}.csv"
+
+        val sessionDir = File(File(rootParentDir, ROOT_FOLDER_NAME), dateFolder)
+        if (!sessionDir.exists()) sessionDir.mkdirs()
+
+        val ecgRows = FileOutputStream(File(sessionDir, ecgName)).use { out ->
+            streamEcgCsv(out, repository, session.sessionId)
+        }
+        val accRows = FileOutputStream(File(sessionDir, accName)).use { out ->
+            streamAccCsv(out, repository, session.sessionId)
+        }
+        val hrRows = FileOutputStream(File(sessionDir, hrName)).use { out ->
+            streamHrCsv(out, repository, session.sessionId)
+        }
+
+        return HolterExportResult(
+            folderDisplayPath = sessionDir.absolutePath,
+            dateFolder = dateFolder,
+            ecgFileName = ecgName,
+            accFileName = accName,
+            hrFileName = hrName,
+            ecgRows = ecgRows,
+            accRows = accRows,
+            hrRows = hrRows,
+            usedPublicDocuments = false
+        )
+    }
+
+    private suspend fun tryExportStreamingViaMediaStore(
+        context: Context,
+        repository: EcgRepository,
+        sessionId: String,
+        dateFolder: String,
+        ecgName: String,
+        accName: String,
+        hrName: String
+    ): HolterExportResult? {
+        val relPath = "${Environment.DIRECTORY_DOCUMENTS}/$ROOT_FOLDER_NAME/$dateFolder/"
+        return try {
+            var ecgRows = 0
+            var accRows = 0
+            var hrRows = 0
+            val ecgOk = writeMediaStoreCsv(context, relPath, ecgName) { out ->
+                ecgRows = runBlocking { streamEcgCsv(out, repository, sessionId) }
+            }
+            val accOk = writeMediaStoreCsv(context, relPath, accName) { out ->
+                accRows = runBlocking { streamAccCsv(out, repository, sessionId) }
+            }
+            val hrOk = writeMediaStoreCsv(context, relPath, hrName) { out ->
+                hrRows = runBlocking { streamHrCsv(out, repository, sessionId) }
+            }
+            if (ecgOk && accOk && hrOk) {
+                HolterExportResult(
+                    folderDisplayPath = "Documents/$ROOT_FOLDER_NAME/$dateFolder/",
+                    dateFolder = dateFolder,
+                    ecgFileName = ecgName,
+                    accFileName = accName,
+                    hrFileName = hrName,
+                    ecgRows = ecgRows,
+                    accRows = accRows,
+                    hrRows = hrRows,
+                    usedPublicDocuments = true
+                )
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "MediaStore streaming export unavailable, falling back to app Documents dir: ${e.message}")
+            null
+        }
+    }
+
+    private suspend fun streamEcgCsv(
+        out: OutputStream,
+        repository: EcgRepository,
+        sessionId: String
+    ): Int {
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US)
+        var rowCount = 0
+        BufferedWriter(OutputStreamWriter(out, StandardCharsets.UTF_8)).use { w ->
+            w.write("timestamp_ms,iso_time,raw_uv,filtered_mv\n")
+            if (repository.hasChunkedEcg(sessionId)) {
+                repository.forEachEcgChunk(sessionId) { _, samples ->
+                    for (s in samples) {
+                        val raw = if (s.microvolts.isFinite()) s.microvolts else 0f
+                        val flt = if (s.filteredMv.isFinite()) s.filteredMv else 0f
+                        w.write(
+                            String.format(
+                                Locale.US,
+                                "%d,%s,%.2f,%.4f\n",
+                                s.timestampMs,
+                                isoFmt.format(Date(s.timestampMs)),
+                                raw,
+                                flt
+                            )
+                        )
+                        rowCount++
+                    }
+                }
+            } else {
+                val legacy = repository.getDataPointsForSession(sessionId)
+                for (p in legacy) {
+                    val raw = if (p.rawMicrovolts.isFinite()) p.rawMicrovolts else 0f
+                    val flt = if (p.filteredMv.isFinite()) p.filteredMv else 0f
+                    w.write(
+                        String.format(
+                            Locale.US,
+                            "%d,%s,%.2f,%.4f\n",
+                            p.timestampMs,
+                            isoFmt.format(Date(p.timestampMs)),
+                            raw,
+                            flt
+                        )
+                    )
+                    rowCount++
+                }
+            }
+        }
+        return rowCount
+    }
+
+    private suspend fun streamAccCsv(
+        out: OutputStream,
+        repository: EcgRepository,
+        sessionId: String
+    ): Int {
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US)
+        var rowCount = 0
+        BufferedWriter(OutputStreamWriter(out, StandardCharsets.UTF_8)).use { w ->
+            w.write("timestamp_ms,iso_time,x_mg,y_mg,z_mg,magnitude_g\n")
+            repository.forEachAccChunk(sessionId) { _, samples ->
+                for (s in samples) {
+                    val mag = if (s.magnitudeG.isFinite()) s.magnitudeG else 0f
+                    w.write(
+                        String.format(
+                            Locale.US,
+                            "%d,%s,%d,%d,%d,%.4f\n",
+                            s.timestampMs,
+                            isoFmt.format(Date(s.timestampMs)),
+                            s.xMg,
+                            s.yMg,
+                            s.zMg,
+                            mag
+                        )
+                    )
+                    rowCount++
+                }
+            }
+        }
+        return rowCount
+    }
+
+    private suspend fun streamHrCsv(
+        out: OutputStream,
+        repository: EcgRepository,
+        sessionId: String
+    ): Int {
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US)
+        var rowCount = 0
+        BufferedWriter(OutputStreamWriter(out, StandardCharsets.UTF_8)).use { w ->
+            w.write("timestamp_ms,iso_time,heart_rate_bpm,skin_contact\n")
+            repository.forEachHrChunk(sessionId) { _, samples ->
+                for (s in samples) {
+                    val contactText = when (s.skinContact) {
+                        true -> "true"
+                        false -> "false"
+                        null -> "N/A"
+                    }
+                    w.write(
+                        String.format(
+                            Locale.US,
+                            "%d,%s,%d,%s\n",
+                            s.timestampMs,
+                            isoFmt.format(Date(s.timestampMs)),
+                            s.heartRateBpm,
+                            contactText
+                        )
+                    )
+                    rowCount++
+                }
+            }
+        }
+        return rowCount
     }
 
     fun exportSession(

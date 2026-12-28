@@ -47,11 +47,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.RecordingSessionEntity
+import com.example.data.RecordingSessionStatus
 import com.example.ui.theme.ClinicalBg
 import com.example.ui.theme.ClinicalCardBg
 import com.example.ui.theme.ClinicalSurface
 import com.example.ui.theme.ClinicalTextPrimary
 import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
 import java.text.SimpleDateFormat
@@ -259,12 +261,34 @@ private fun SessionRowItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = session.title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
-                )
+                val (badgeLabel, badgeColor) = when (session.status) {
+                    RecordingSessionStatus.RECORDING -> "RECORDING" to MedicalRed
+                    RecordingSessionStatus.RECOVERED -> "RECOVERED" to MedicalOrange
+                    else -> "COMPLETE" to MedicalTeal
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = session.title,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ClinicalTextPrimary,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Text(
+                        text = badgeLabel,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeColor,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(badgeColor.copy(alpha = 0.14f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("badge_status_${session.sessionId}")
+                    )
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "$dateStr · Duration: $durStr",

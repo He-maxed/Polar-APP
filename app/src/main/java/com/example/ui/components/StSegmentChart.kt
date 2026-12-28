@@ -39,11 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.RhythmEvent
 import com.example.model.StSegmentPoint
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalBlue
 import com.example.ui.theme.MedicalGreen
 import com.example.ui.theme.MedicalRed
@@ -62,6 +58,7 @@ fun StSegmentChart(
     stEvents: List<RhythmEvent> = emptyList(),
     modifier: Modifier = Modifier
 ) {
+    val palette = clinicalColors()
     val meanStUv = if (stPoints.isNotEmpty()) stPoints.map { it.stLevelUv }.average().toFloat() else 0f
     val meanSt80Uv = if (stPoints.isNotEmpty()) stPoints.map { it.st80LevelUv }.average().toFloat() else 0f
 
@@ -70,7 +67,7 @@ fun StSegmentChart(
             .fillMaxWidth()
             .testTag("card_st_segment_chart"),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+        colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
@@ -94,7 +91,7 @@ fun StSegmentChart(
                         text = "ST-Segment Trend (trend only)",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                 }
 
@@ -112,7 +109,7 @@ fun StSegmentChart(
             Text(
                 text = "Single-lead trend only — not diagnostic for ischemia. Confirm ST changes on a 12-lead ECG.",
                 fontSize = 11.sp,
-                color = ClinicalTextSecondary,
+                color = clinicalColors().textSecondary,
                 modifier = Modifier.testTag("label_st_trend_only")
             )
 
@@ -127,13 +124,13 @@ fun StSegmentChart(
                         "ST60: - • ST80: -"
                     },
                     fontSize = 11.sp,
-                    color = ClinicalTextSecondary
+                    color = clinicalColors().textSecondary
                 )
                 Text(
                     text = if (stEvents.isEmpty()) "0 ST shifts (>= ±100 µV)" else "${stEvents.size} ST shift episode(s)",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (stEvents.isNotEmpty()) MedicalRed else ClinicalTextSecondary
+                    color = if (stEvents.isNotEmpty()) MedicalRed else clinicalColors().textSecondary
                 )
             }
 
@@ -142,8 +139,8 @@ fun StSegmentChart(
                     .fillMaxWidth()
                     .height(125.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White)
-                    .border(BorderStroke(1.dp, ClinicalBorder), RoundedCornerShape(8.dp))
+                    .background(clinicalColors().surface)
+                    .border(BorderStroke(1.dp, clinicalColors().border), RoundedCornerShape(8.dp))
                     .padding(6.dp)
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -179,8 +176,8 @@ fun StSegmentChart(
                         drawLine(
                             color = when {
                                 isThresh -> MedicalRed.copy(alpha = 0.45f)
-                                isZero -> Color(0xFFCBD5E1)
-                                else -> Color(0xFFF1F5F9)
+                                isZero -> palette.textSecondary.copy(alpha = 0.7f)
+                                else -> palette.border
                             },
                             start = Offset(leftM, y),
                             end = Offset(w - rightM, y),
@@ -238,20 +235,20 @@ fun StSegmentChart(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(ClinicalCardBg)
+                            .background(clinicalColors().cardBg)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
                             text = "${ev.type.title}: ${ev.details}",
                             fontSize = 11.sp,
-                            color = ClinicalTextPrimary,
+                            color = clinicalColors().textPrimary,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
                             text = tf.format(Date(ev.startTimestampMs)),
                             fontSize = 11.sp,
-                            color = ClinicalTextSecondary
+                            color = clinicalColors().textSecondary
                         )
                     }
                 }

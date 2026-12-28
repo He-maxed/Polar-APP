@@ -158,7 +158,12 @@ class RecordingRecoveryAndMigrationTest {
 
         // Reopen with Room v5 and real MIGRATION_2_3 + MIGRATION_3_4 + MIGRATION_4_5
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
+            .addMigrations(
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6
+            )
             .allowMainThreadQueries()
             .build()
         roomDb = db

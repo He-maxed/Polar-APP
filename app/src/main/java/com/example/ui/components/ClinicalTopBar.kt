@@ -47,11 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ble.BleConnectionState
 import com.example.model.SignalQualityState
 import com.example.model.SignalQualityStatus
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalGreen
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
@@ -82,14 +78,14 @@ fun ClinicalTopBar(
                     text = "Stop Holter Recording?",
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
             },
             text = {
                 Text(
                     text = "Are you sure you want to stop recording? All ECG, ACC, and HR data plus arrhythmia logs will be saved safely.",
                     fontSize = 13.sp,
-                    color = ClinicalTextSecondary
+                    color = clinicalColors().textSecondary
                 )
             },
             confirmButton = {
@@ -127,14 +123,14 @@ fun ClinicalTopBar(
                     text = "Disconnect Polar H10?",
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
             },
             text = {
                 Text(
                     text = "Are you sure you want to disconnect from your Polar H10 strap? Live ECG streaming and arrhythmia capture will pause until you reconnect.",
                     fontSize = 13.sp,
-                    color = ClinicalTextSecondary
+                    color = clinicalColors().textSecondary
                 )
             },
             confirmButton = {
@@ -167,7 +163,7 @@ fun ClinicalTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(ClinicalSurface)
+            .background(clinicalColors().surface)
     ) {
         Column(
             modifier = Modifier
@@ -186,7 +182,7 @@ fun ClinicalTopBar(
                         text = "Polar ECG Clinical",
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                     val statusSub = when {
                         isRecording && signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT ->
@@ -210,7 +206,7 @@ fun ClinicalTopBar(
                         isRecording -> MedicalRed
                         connectionState is BleConnectionState.Connected -> MedicalGreen
                         connectionState is BleConnectionState.Scanning || connectionState is BleConnectionState.Connecting -> MedicalOrange
-                        else -> ClinicalTextSecondary
+                        else -> clinicalColors().textSecondary
                     }
                     Text(
                         text = statusSub,
@@ -270,7 +266,7 @@ fun ClinicalTopBar(
                             Icon(
                                 imageVector = if (connectionState is BleConnectionState.Connected) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
                                 contentDescription = "Bluetooth Connection",
-                                tint = if (connectionState is BleConnectionState.Connected) MedicalTeal else ClinicalTextPrimary,
+                                tint = if (connectionState is BleConnectionState.Connected) MedicalTeal else clinicalColors().textPrimary,
                                 modifier = Modifier.size(18.dp)
                             )
                             if (connectionState is BleConnectionState.Connected) {
@@ -289,9 +285,9 @@ fun ClinicalTopBar(
                         is BleConnectionState.Scanning -> "Scanning"
                         else -> "Connect"
                     },
-                    borderColor = if (connectionState is BleConnectionState.Connected) MedicalTeal.copy(alpha = 0.45f) else ClinicalBorder,
-                    backgroundColor = if (connectionState is BleConnectionState.Connected) MedicalTeal.copy(alpha = 0.08f) else ClinicalCardBg,
-                    textColor = if (connectionState is BleConnectionState.Connected) MedicalTeal else ClinicalTextPrimary,
+                    borderColor = if (connectionState is BleConnectionState.Connected) MedicalTeal.copy(alpha = 0.45f) else clinicalColors().border,
+                    backgroundColor = if (connectionState is BleConnectionState.Connected) MedicalTeal.copy(alpha = 0.08f) else clinicalColors().cardBg,
+                    textColor = if (connectionState is BleConnectionState.Connected) MedicalTeal else clinicalColors().textPrimary,
                     onClick = {
                         if (connectionState is BleConnectionState.Connected) {
                             showDisconnectConfirmationDialog = true
@@ -337,20 +333,20 @@ fun ClinicalTopBar(
                         Icon(
                             imageVector = Icons.Default.Settings,
                             contentDescription = "Advanced Settings",
-                            tint = ClinicalTextSecondary,
+                            tint = clinicalColors().textSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                     },
                     label = "Advanced",
-                    borderColor = ClinicalBorder,
-                    backgroundColor = ClinicalCardBg,
-                    textColor = ClinicalTextPrimary,
+                    borderColor = clinicalColors().border,
+                    backgroundColor = clinicalColors().cardBg,
+                    textColor = clinicalColors().textPrimary,
                     onClick = onOpenAdvancedSettings,
                     testTag = "topbar_btn_advanced_settings"
                 )
             }
         }
-        HorizontalDivider(color = ClinicalBorder.copy(alpha = 0.8f), thickness = 1.dp)
+        HorizontalDivider(color = clinicalColors().border.copy(alpha = 0.8f), thickness = 1.dp)
     }
 }
 

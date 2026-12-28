@@ -21,8 +21,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,17 +51,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.FalsePositiveMarkEntity
 import com.example.model.ArrhythmiaSnapshot
 import com.example.model.RhythmEventType
 import com.example.ui.components.ArrhythmiaSnapshotInspectorDialog
 import com.example.ui.components.EcgSnapshotStripCanvas
 import com.example.ui.components.badgeColorForType
-import com.example.ui.theme.ClinicalBg
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
-import com.example.ui.theme.MedicalNavy
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
 import java.text.SimpleDateFormat
@@ -81,12 +80,17 @@ fun ArrhythmiaSnapshotsView(
     onSaveSnapshotPdf: (ArrhythmiaSnapshot) -> Unit,
     onInspectFullStrip: (ArrhythmiaSnapshot) -> Unit,
     onBack: () -> Unit,
+    falsePositiveMarks: List<FalsePositiveMarkEntity> = emptyList(),
+    onRemoveFalsePositive: (ArrhythmiaSnapshot) -> Unit = {},
+    onRestoreFalsePositive: (FalsePositiveMarkEntity) -> Unit = {},
+    onClearFalsePositiveMarks: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
 
     var selectedFilter by remember { mutableStateOf(SnapshotFilter.ALL) }
     var inspectedSnapshot by remember { mutableStateOf<ArrhythmiaSnapshot?>(null) }
+    var showRemovedPanel by remember { mutableStateOf(false) }
 
     if (inspectedSnapshot != null) {
         ArrhythmiaSnapshotInspectorDialog(
@@ -132,7 +136,7 @@ fun ArrhythmiaSnapshotsView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ClinicalBg)
+            .background(clinicalColors().bg)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -152,7 +156,7 @@ fun ArrhythmiaSnapshotsView(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = ClinicalTextPrimary
+                        tint = clinicalColors().textPrimary
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -161,12 +165,12 @@ fun ArrhythmiaSnapshotsView(
                         text = "Captured Arrhythmia Leads",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                     Text(
                         text = "${snapshots.size} permanent PVC, PAC & SVT snapshots",
                         fontSize = 12.sp,
-                        color = ClinicalTextSecondary
+                        color = clinicalColors().textSecondary
                     )
                 }
             }
@@ -215,6 +219,77 @@ fun ArrhythmiaSnapshotsView(
             }
         }
 
+        if (falsePositiveMarks.isNotEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = clinicalColors().cardBg),
+                border = BorderStroke(1.dp, clinicalColors().border)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Removed as False Positives (${falsePositiveMarks.size})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = clinicalColors().textPrimary
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { showRemovedPanel = !showRemovedPanel },
+                                modifier = Modifier.testTag("btn_toggle_removed_fp")
+                            ) {
+                                Text(if (showRemovedPanel) "Hide" else "Review / Restore", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    if (showRemovedPanel) {
+                        falsePositiveMarks.sortedByDescending { it.timestampMs }.forEach { mark ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                val eventType = RhythmEventType.entries.firstOrNull { it.name == mark.eventType }
+                                Text(
+                                    text = "${eventType?.title ?: mark.eventType} • ${
+                                        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(mark.timestampMs))
+                                    }",
+                                    fontSize = 11.sp,
+                                    color = clinicalColors().textSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = { onRestoreFalsePositive(mark) },
+                                    modifier = Modifier.testTag("btn_restore_fp_${mark.id}")
+                                ) {
+                                    Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Restore", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onClearFalsePositiveMarks,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp)
+                                .testTag("btn_restore_all_fp")
+                        ) {
+                            Text("Restore All Removed Results", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
         if (filtered.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -226,7 +301,7 @@ fun ArrhythmiaSnapshotsView(
                     Icon(
                         imageVector = Icons.Default.MedicalServices,
                         contentDescription = null,
-                        tint = ClinicalTextSecondary,
+                        tint = clinicalColors().textSecondary,
                         modifier = Modifier.size(36.dp)
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -237,7 +312,7 @@ fun ArrhythmiaSnapshotsView(
                             "No captured snapshots match the selected filter."
                         },
                         fontSize = 13.sp,
-                        color = ClinicalTextSecondary,
+                        color = clinicalColors().textSecondary,
                         textAlign = TextAlign.Center,
                         lineHeight = 19.sp
                     )
@@ -252,7 +327,8 @@ fun ArrhythmiaSnapshotsView(
                     ArrhythmiaSnapshotCard(
                         snapshot = snap,
                         onInspect = { inspectedSnapshot = snap },
-                        onExportPdf = { onExportSnapshotPdf(snap) }
+                        onExportPdf = { onExportSnapshotPdf(snap) },
+                        onRemoveFalsePositive = { onRemoveFalsePositive(snap) }
                     )
                 }
             }
@@ -265,6 +341,7 @@ fun ArrhythmiaSnapshotCard(
     snapshot: ArrhythmiaSnapshot,
     onInspect: () -> Unit,
     onExportPdf: () -> Unit,
+    onRemoveFalsePositive: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
@@ -273,8 +350,8 @@ fun ArrhythmiaSnapshotCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-        border = BorderStroke(1.dp, ClinicalBorder),
+        colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
+        border = BorderStroke(1.dp, clinicalColors().border),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
@@ -308,7 +385,7 @@ fun ArrhythmiaSnapshotCard(
                     text = timeFmt.format(Date(snapshot.eventTimestampMs)),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ClinicalTextSecondary
+                    color = clinicalColors().textSecondary
                 )
             }
 
@@ -329,14 +406,14 @@ fun ArrhythmiaSnapshotCard(
                     ),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = ClinicalTextSecondary
+                    color = clinicalColors().textSecondary
                 )
             }
 
             Text(
                 text = snapshot.details,
                 fontSize = 12.sp,
-                color = ClinicalTextPrimary,
+                color = clinicalColors().textPrimary,
                 lineHeight = 16.sp
             )
 
@@ -347,7 +424,7 @@ fun ArrhythmiaSnapshotCard(
                 OutlinedButton(
                     onClick = onInspect,
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalNavy),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = clinicalColors().strongText),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -369,6 +446,21 @@ fun ArrhythmiaSnapshotCard(
                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Export PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                if (onRemoveFalsePositive != null) {
+                    OutlinedButton(
+                        onClick = onRemoveFalsePositive,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalRed),
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .height(48.dp)
+                            .testTag("btn_remove_fp_${snapshot.id}")
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Remove FP", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

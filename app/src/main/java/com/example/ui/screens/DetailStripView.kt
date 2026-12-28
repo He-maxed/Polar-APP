@@ -71,19 +71,12 @@ import com.example.model.BeatAnnotation
 import com.example.model.BeatType
 import com.example.ui.DetailedEcgViewState
 import com.example.ui.components.HeartRateTrendChart
-import com.example.ui.theme.ClinicalBg
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalBlue
 import com.example.ui.theme.MedicalGreen
-import com.example.ui.theme.MedicalNavy
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
-import com.example.ui.theme.PaperEcgBg
-import com.example.ui.theme.PaperGridMinor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -111,6 +104,7 @@ fun DetailStripView(
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = clinicalColors()
     if (onBack != null) {
         BackHandler(onBack = onBack)
     }
@@ -120,7 +114,7 @@ fun DetailStripView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ClinicalBg)
+            .background(clinicalColors().bg)
             .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -137,7 +131,7 @@ fun DetailStripView(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back to Analysis Overview",
-                            tint = ClinicalTextPrimary
+                            tint = clinicalColors().textPrimary
                         )
                     }
                     Spacer(modifier = Modifier.width(4.dp))
@@ -146,7 +140,7 @@ fun DetailStripView(
                     text = "Full-Length ECG Strip",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
             }
 
@@ -154,14 +148,14 @@ fun DetailStripView(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .background(ClinicalBorder.copy(alpha = 0.4f))
+                    .background(palette.border.copy(alpha = 0.4f))
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text(
                     text = "$sessionTimestamp · $sessionDuration",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
             }
         }
@@ -183,7 +177,7 @@ fun DetailStripView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
@@ -202,7 +196,7 @@ fun DetailStripView(
                         text = viewState.currentEventDescription,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary,
+                        color = clinicalColors().textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -288,8 +282,8 @@ fun DetailStripView(
                         .fillMaxWidth()
                         .height(if (isSixRowMode) 320.dp else 210.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(PaperEcgBg)
-                        .border(1.dp, ClinicalBorder, RoundedCornerShape(8.dp))
+                        .background(clinicalColors().paperBg)
+                        .border(1.dp, palette.border, RoundedCornerShape(8.dp))
                 ) {
                     if (isSixRowMode) {
                         EcgSixRowStripCanvas(
@@ -332,18 +326,18 @@ fun DetailStripView(
                             Text(
                                 text = timeFmt.format(Date(viewState.sessionStartTimeMs)),
                                 fontSize = 10.sp,
-                                color = ClinicalTextSecondary
+                                color = clinicalColors().textSecondary
                             )
                             Text(
                                 text = "Scrub Timeline (${String.format("%.1f%%", progress * 100f)})",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MedicalNavy
+                                color = clinicalColors().strongText
                             )
                             Text(
                                 text = timeFmt.format(Date(viewState.sessionEndTimeMs)),
                                 fontSize = 10.sp,
-                                color = ClinicalTextSecondary
+                                color = clinicalColors().textSecondary
                             )
                         }
                         Slider(
@@ -356,7 +350,7 @@ fun DetailStripView(
                             colors = SliderDefaults.colors(
                                 thumbColor = MedicalTeal,
                                 activeTrackColor = MedicalTeal,
-                                inactiveTrackColor = ClinicalBorder
+                                inactiveTrackColor = palette.border
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -446,7 +440,7 @@ fun DetailStripView(
             text = "AMPLITUDE & SENSITIVITY",
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            color = ClinicalTextSecondary,
+            color = clinicalColors().textSecondary,
             letterSpacing = 1.sp
         )
         Row(
@@ -488,7 +482,7 @@ fun DetailStripView(
             text = "TIME SCALE ZOOM",
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            color = ClinicalTextSecondary,
+            color = clinicalColors().textSecondary,
             letterSpacing = 1.sp
         )
         Row(
@@ -526,7 +520,7 @@ private fun ActionTileButton(
         modifier = modifier
             .height(78.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(ClinicalSurface)
+            .background(clinicalColors().surface)
             .border(1.5.dp, tint.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
             .clickable { onClick() }
             .padding(8.dp)
@@ -560,11 +554,12 @@ private fun ControlKeyButton(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
+    val palette = clinicalColors()
     Column(
         modifier = modifier
             .height(46.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFFE2E7ED))
+            .background(palette.subtleBg)
             .clickable { onClick() }
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -573,7 +568,7 @@ private fun ControlKeyButton(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MedicalNavy,
+            tint = clinicalColors().strongText,
             modifier = Modifier.size(18.dp)
         )
         if (label.isNotEmpty()) {
@@ -581,7 +576,7 @@ private fun ControlKeyButton(
                 text = label,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MedicalNavy
+                color = clinicalColors().strongText
             )
         }
     }
@@ -603,6 +598,7 @@ private fun EcgStripCanvas(
     gainMmPerMv: Float,
     verticalOffsetMv: Float
 ) {
+    val palette = clinicalColors()
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
@@ -620,7 +616,7 @@ private fun EcgStripCanvas(
         var gx = leftMargin
         while (gx <= w - 10f) {
             drawLine(
-                color = PaperGridMinor,
+                color = palette.paperGridMinor,
                 start = Offset(gx, 10f),
                 end = Offset(gx, 10f + plotH),
                 strokeWidth = 0.75f
@@ -631,7 +627,7 @@ private fun EcgStripCanvas(
         var gy = 10f
         while (gy <= 10f + plotH) {
             drawLine(
-                color = PaperGridMinor,
+                color = palette.paperGridMinor,
                 start = Offset(leftMargin, gy),
                 end = Offset(w - 10f, gy),
                 strokeWidth = 0.75f
@@ -818,6 +814,7 @@ private fun EcgSixRowStripCanvas(
     gainMmPerMv: Float,
     verticalOffsetMv: Float
 ) {
+    val palette = clinicalColors()
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
@@ -860,7 +857,7 @@ private fun EcgSixRowStripCanvas(
 
             // Baseline for row
             drawLine(
-                color = PaperGridMinor,
+                color = palette.paperGridMinor,
                 start = Offset(leftMargin, rowMidY),
                 end = Offset(w - 10f, rowMidY),
                 strokeWidth = 0.8f
@@ -869,7 +866,7 @@ private fun EcgSixRowStripCanvas(
             // Row Divider
             if (r > 0) {
                 drawLine(
-                    color = ClinicalBorder,
+                    color = palette.border,
                     start = Offset(0f, rowTop),
                     end = Offset(w, rowTop),
                     strokeWidth = 1f

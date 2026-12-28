@@ -50,12 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.WaveAnalysisItem
 import com.example.model.WaveAnalysisResult
-import com.example.ui.theme.ClinicalBg
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalGreen
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalTeal
@@ -75,7 +70,7 @@ fun WaveAnalysisView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ClinicalBg)
+            .background(clinicalColors().bg)
             .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -90,7 +85,7 @@ fun WaveAnalysisView(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back to Analysis Overview",
-                        tint = ClinicalTextPrimary
+                        tint = clinicalColors().textPrimary
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -99,20 +94,20 @@ fun WaveAnalysisView(
                 text = "Wave Interval Estimates",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = ClinicalTextPrimary
+                color = clinicalColors().textPrimary
             )
         }
         Text(
             text = "Single-lead interval values are automated estimates and ST values are trend only — not diagnostic.",
             fontSize = 12.sp,
-            color = ClinicalTextSecondary,
+            color = clinicalColors().textSecondary,
             modifier = Modifier.testTag("label_intervals_estimate")
         )
         // Superimposed Waveform Plot Card (Screenshot 8)
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
@@ -139,7 +134,7 @@ fun WaveAnalysisView(
                         .fillMaxWidth()
                         .height(210.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFFFAFAFA))
+                        .background(clinicalColors().cardBg)
                         .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(8.dp))
                 ) {
                     SuperimposedWaveCanvas(
@@ -154,7 +149,7 @@ fun WaveAnalysisView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
@@ -173,7 +168,7 @@ fun WaveAnalysisView(
                         text = "Interval Estimates & ST Trend",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                 }
 
@@ -185,14 +180,14 @@ fun WaveAnalysisView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("ECG parts", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ClinicalTextPrimary, modifier = Modifier.weight(1.3f))
-                    Text("Normal\nrange", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ClinicalTextPrimary, modifier = Modifier.weight(1.2f))
-                    Text("Mean", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ClinicalTextPrimary, modifier = Modifier.weight(1f))
-                    Text("% in\nnormal", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ClinicalTextPrimary, modifier = Modifier.weight(0.9f))
+                    Text("ECG parts", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = clinicalColors().textPrimary, modifier = Modifier.weight(1.3f))
+                    Text("Normal\nrange", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = clinicalColors().textPrimary, modifier = Modifier.weight(1.2f))
+                    Text("Mean", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = clinicalColors().textPrimary, modifier = Modifier.weight(1f))
+                    Text("% in\nnormal", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = clinicalColors().textPrimary, modifier = Modifier.weight(0.9f))
                     Spacer(modifier = Modifier.width(36.dp))
                 }
 
-                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ClinicalBorder))
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(clinicalColors().border))
 
                 // Table Data Rows
                 val items = waveAnalysis?.items ?: emptyList()
@@ -214,13 +209,13 @@ fun WaveAnalysisView(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(part, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ClinicalTextPrimary, modifier = Modifier.weight(1.3f))
-                            Text(range, fontSize = 12.sp, color = ClinicalTextSecondary, modifier = Modifier.weight(1.2f))
-                            Text("N/A", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ClinicalTextSecondary, modifier = Modifier.weight(1f))
-                            Text("-", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ClinicalTextSecondary, modifier = Modifier.weight(0.9f))
+                            Text(part, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = clinicalColors().textPrimary, modifier = Modifier.weight(1.3f))
+                            Text(range, fontSize = 12.sp, color = clinicalColors().textSecondary, modifier = Modifier.weight(1.2f))
+                            Text("N/A", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = clinicalColors().textSecondary, modifier = Modifier.weight(1f))
+                            Text("-", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = clinicalColors().textSecondary, modifier = Modifier.weight(0.9f))
                             Spacer(modifier = Modifier.width(32.dp))
                         }
-                        Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(ClinicalBorder.copy(alpha = 0.5f)))
+                        Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(clinicalColors().border.copy(alpha = 0.5f)))
                     }
                 } else {
                     items.forEach { item ->
@@ -228,7 +223,7 @@ fun WaveAnalysisView(
                             item = item,
                             onInfoClick = { selectedItemForInfo = item }
                         )
-                        Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(ClinicalBorder.copy(alpha = 0.5f)))
+                        Box(modifier = Modifier.fillMaxWidth().height(0.8.dp).background(clinicalColors().border.copy(alpha = 0.5f)))
                     }
                 }
             }
@@ -252,7 +247,7 @@ fun WaveAnalysisView(
                     Text(text = "Mean in Recording: ${item.meanValue}", fontSize = 13.sp)
                     Text(text = "Percentage in Normal: ${item.percentInNormal}%", fontSize = 13.sp)
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(text = item.description, fontSize = 12.sp, color = ClinicalTextSecondary, lineHeight = 17.sp)
+                    Text(text = item.description, fontSize = 12.sp, color = clinicalColors().textSecondary, lineHeight = 17.sp)
                 }
             },
             confirmButton = {
@@ -274,7 +269,7 @@ private fun LegendItem(color: Color, label: String) {
                 .background(color)
         )
         Spacer(modifier = Modifier.width(3.dp))
-        Text(text = label, fontSize = 9.sp, color = ClinicalTextSecondary)
+        Text(text = label, fontSize = 9.sp, color = clinicalColors().textSecondary)
     }
 }
 
@@ -294,14 +289,14 @@ private fun WaveTableRow(
             text = item.name,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
-            color = ClinicalTextPrimary,
+            color = clinicalColors().textPrimary,
             modifier = Modifier.weight(1.3f)
         )
 
         Text(
             text = item.normalRange,
             fontSize = 12.sp,
-            color = ClinicalTextSecondary,
+            color = clinicalColors().textSecondary,
             modifier = Modifier.weight(1.2f)
         )
 
@@ -332,7 +327,7 @@ private fun WaveTableRow(
             text = "${item.percentInNormal}",
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = ClinicalTextPrimary,
+            color = clinicalColors().textPrimary,
             modifier = Modifier.weight(0.9f)
         )
 
@@ -356,6 +351,7 @@ private fun SuperimposedWaveCanvas(
     sampleBeats: List<FloatArray>,
     averageMorphology: FloatArray?
 ) {
+    val palette = clinicalColors()
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
@@ -380,7 +376,7 @@ private fun SuperimposedWaveCanvas(
             val frac = (tick - minUv) / rangeUv
             val y = (10f + plotH) - (frac * plotH)
             drawLine(
-                color = Color(0xFFECEFF1),
+                color = palette.border.copy(alpha = if (palette.isDark) 0.5f else 1f),
                 start = Offset(leftMargin, y),
                 end = Offset(w - 10f, y),
                 strokeWidth = 1f
@@ -396,7 +392,7 @@ private fun SuperimposedWaveCanvas(
         // Center line (0.0s time - R-peak alignment)
         val midX = leftMargin + ((-timeMin) / timeRange) * plotW
         drawLine(
-            color = Color(0xFFB0BEC5),
+            color = palette.textSecondary,
             start = Offset(midX, 10f),
             end = Offset(midX, 10f + plotH),
             strokeWidth = 1.2f
@@ -488,7 +484,7 @@ private fun SuperimposedWaveCanvas(
 
                 drawPath(
                     path = avgPath,
-                    color = Color(0xFF1A237E),
+                    color = if (palette.isDark) palette.paperTrace else Color(0xFF1A237E),
                     style = Stroke(width = 2.8f)
                 )
 

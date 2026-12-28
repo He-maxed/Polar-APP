@@ -1,5 +1,7 @@
 package com.example.ui.theme
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 // Clinical workstation palette
@@ -40,3 +42,81 @@ val PaperEcgBg = Color(0xFFFBF9F6)
 val PaperGridMinor = Color(0xFFF3D4DC)
 val PaperGridMajor = Color(0xFFE599AA)
 val PaperTrace = Color(0xFF1B2228)
+
+/**
+ * Complete light/dark UI palette. Light values match the original clinical
+ * high-contrast workstation view so it remains the untouched default.
+ */
+data class ClinicalPalette(
+    val bg: Color,
+    val surface: Color,
+    val cardBg: Color,
+    val subtleBg: Color,
+    val border: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val strongText: Color,
+    val strongSurface: Color,
+    val paperBg: Color,
+    val paperGridMinor: Color,
+    val paperGridMajor: Color,
+    val paperTrace: Color,
+    val svebBlueBg: Color,
+    val svebBlueText: Color,
+    val vebPinkBg: Color,
+    val vebPinkText: Color,
+    val totalGrayBg: Color,
+    val totalGrayText: Color,
+    val isDark: Boolean = false
+)
+
+val LightClinicalPalette = ClinicalPalette(
+    bg = ClinicalBg,
+    surface = ClinicalSurface,
+    cardBg = ClinicalCardBg,
+    subtleBg = Color(0xFFE5E9EE),
+    border = ClinicalBorder,
+    textPrimary = ClinicalTextPrimary,
+    textSecondary = ClinicalTextSecondary,
+    strongText = MedicalNavy,
+    strongSurface = MedicalNavy,
+    paperBg = PaperEcgBg,
+    paperGridMinor = PaperGridMinor,
+    paperGridMajor = PaperGridMajor,
+    paperTrace = PaperTrace,
+    svebBlueBg = SvebBlueBg,
+    svebBlueText = SvebBlueText,
+    vebPinkBg = VebPinkBg,
+    vebPinkText = VebPinkText,
+    totalGrayBg = TotalGrayBg,
+    totalGrayText = TotalGrayText,
+    isDark = false
+)
+
+val DarkClinicalPalette = ClinicalPalette(
+    bg = OscDarkBg,
+    surface = Color(0xFF141D26),
+    cardBg = Color(0xFF1B2733),
+    subtleBg = Color(0xFF26333F),
+    border = Color(0xFF2C3E50),
+    textPrimary = Color(0xFFE0E6ED),
+    textSecondary = Color(0xFF93A4B7),
+    strongText = Color(0xFFE0E6ED),
+    strongSurface = Color(0xFF2C3E50),
+    paperBg = Color(0xFF101820),
+    paperGridMinor = OscGridMinor,
+    paperGridMajor = OscGridMajor,
+    paperTrace = OscPhosphorGreen,
+    svebBlueBg = Color(0xFF16324A),
+    svebBlueText = Color(0xFF64B5F6),
+    vebPinkBg = Color(0xFF3E1D26),
+    vebPinkText = Color(0xFFFF8A80),
+    totalGrayBg = Color(0xFF26333F),
+    totalGrayText = Color(0xFFE0E6ED),
+    isDark = true
+)
+
+val LocalClinicalPalette = staticCompositionLocalOf { LightClinicalPalette }
+
+@Composable
+fun clinicalColors(): ClinicalPalette = LocalClinicalPalette.current

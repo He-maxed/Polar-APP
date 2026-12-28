@@ -32,9 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.AppTab
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalTeal
 
 @Composable
@@ -46,9 +44,9 @@ fun ClinicalBottomNavigation(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(ClinicalSurface)
+            .background(clinicalColors().surface)
     ) {
-        HorizontalDivider(color = ClinicalBorder.copy(alpha = 0.7f), thickness = 1.dp)
+        HorizontalDivider(color = clinicalColors().border.copy(alpha = 0.7f), thickness = 1.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -115,13 +113,13 @@ private fun NavTabItem(
                 .width(56.dp)
                 .height(30.dp)
                 .clip(RoundedCornerShape(15.dp))
-                .background(if (isSelected) MedicalTeal.copy(alpha = 0.14f) else ClinicalSurface),
+                .background(if (isSelected) MedicalTeal.copy(alpha = 0.14f) else clinicalColors().surface),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (isSelected) MedicalTeal else ClinicalTextSecondary,
+                tint = if (isSelected) MedicalTeal else clinicalColors().textSecondary,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -130,7 +128,7 @@ private fun NavTabItem(
             text = label,
             fontSize = 11.sp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            color = if (isSelected) MedicalTeal else ClinicalTextSecondary
+            color = if (isSelected) MedicalTeal else clinicalColors().textSecondary
         )
     }
 }

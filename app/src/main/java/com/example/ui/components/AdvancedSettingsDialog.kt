@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -24,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -34,10 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ble.RootKeepAliveState
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalGreen
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalTeal
@@ -48,6 +48,8 @@ import com.example.ui.theme.MedicalTeal
  */
 @Composable
 fun AdvancedSettingsDialog(
+    darkTheme: Boolean = false,
+    onToggleDarkTheme: (Boolean) -> Unit = {},
     rootKeepAliveState: RootKeepAliveState,
     allSurvivalPermissionsGranted: Boolean,
     onOpenPermissionsGuard: () -> Unit,
@@ -71,7 +73,7 @@ fun AdvancedSettingsDialog(
                     text = "Advanced Settings",
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
             }
         },
@@ -80,14 +82,62 @@ fun AdvancedSettingsDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Appearance: light clinical view is the default; dark mode is opt-in and persisted
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(clinicalColors().cardBg)
+                        .border(
+                            BorderStroke(1.dp, if (darkTheme) MedicalTeal.copy(alpha = 0.45f) else clinicalColors().border),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (darkTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
+                            contentDescription = "Theme",
+                            tint = if (darkTheme) MedicalTeal else clinicalColors().textSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = "Dark Mode",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = clinicalColors().textPrimary
+                            )
+                            Text(
+                                text = if (darkTheme) "Dark clinical view enabled" else "Light clinical high-contrast (default)",
+                                fontSize = 11.sp,
+                                color = clinicalColors().textSecondary,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = darkTheme,
+                        onCheckedChange = onToggleDarkTheme,
+                        modifier = Modifier.testTag("switch_dark_mode")
+                    )
+                }
+
                 // Standard background permissions status summary
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(ClinicalCardBg)
+                        .background(clinicalColors().cardBg)
                         .border(
-                            BorderStroke(1.dp, if (allSurvivalPermissionsGranted) MedicalGreen.copy(alpha = 0.35f) else ClinicalBorder),
+                            BorderStroke(1.dp, if (allSurvivalPermissionsGranted) MedicalGreen.copy(alpha = 0.35f) else clinicalColors().border),
                             RoundedCornerShape(10.dp)
                         )
                         .padding(12.dp),
@@ -99,7 +149,7 @@ fun AdvancedSettingsDialog(
                             text = "Background Permissions",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ClinicalTextPrimary
+                            color = clinicalColors().textPrimary
                         )
                         Text(
                             text = if (allSurvivalPermissionsGranted) {
@@ -135,14 +185,14 @@ fun AdvancedSettingsDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(ClinicalCardBg)
+                        .background(clinicalColors().cardBg)
                         .border(
                             BorderStroke(
                                 1.dp,
                                 when {
                                     rootKeepAliveState.isEnabled -> MedicalGreen.copy(alpha = 0.4f)
                                     rootKeepAliveState.rootAvailable -> MedicalOrange.copy(alpha = 0.45f)
-                                    else -> ClinicalBorder
+                                    else -> clinicalColors().border
                                 }
                             ),
                             RoundedCornerShape(10.dp)
@@ -166,7 +216,7 @@ fun AdvancedSettingsDialog(
                                 tint = when {
                                     rootKeepAliveState.isEnabled -> MedicalGreen
                                     rootKeepAliveState.rootAvailable -> MedicalOrange
-                                    else -> ClinicalTextSecondary
+                                    else -> clinicalColors().textSecondary
                                 },
                                 modifier = Modifier.size(20.dp)
                             )
@@ -176,12 +226,12 @@ fun AdvancedSettingsDialog(
                                     text = "Root / KSU / Magisk Guard",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ClinicalTextPrimary
+                                    color = clinicalColors().textPrimary
                                 )
                                 Text(
                                     text = rootKeepAliveState.statusMessage,
                                     fontSize = 11.sp,
-                                    color = ClinicalTextSecondary,
+                                    color = clinicalColors().textSecondary,
                                     lineHeight = 14.sp
                                 )
                             }
@@ -223,7 +273,7 @@ fun AdvancedSettingsDialog(
                     Text(
                         text = "Optional for rooted devices only. Standard non-root mode uses Android's foreground service and wake lock. Root guard additionally applies Doze, AppOps, and OOM protection if you enable it.",
                         fontSize = 11.sp,
-                        color = ClinicalTextSecondary,
+                        color = clinicalColors().textSecondary,
                         lineHeight = 15.sp
                     )
                 }
@@ -231,7 +281,7 @@ fun AdvancedSettingsDialog(
                 Text(
                     text = "Notice: This app provides automated estimates and trends only. Reports are not clinician-reviewed.",
                     fontSize = 11.sp,
-                    color = ClinicalTextSecondary,
+                    color = clinicalColors().textSecondary,
                     lineHeight = 15.sp
                 )
             }

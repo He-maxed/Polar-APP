@@ -58,18 +58,17 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.ClinicalPalette
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalGreen
-import com.example.ui.theme.MedicalNavy
 import com.example.ui.theme.MedicalTeal
+import com.example.AppPreferences
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -104,13 +103,38 @@ fun RealtimeEcgCanvas(
     onTogglePause: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var displayMode by remember { mutableStateOf(EcgDisplayMode.SINGLE_SWEEP) }
-    var selectedTimeScale by remember { mutableStateOf(EcgTimeScale.SPEED_25) }
-    var selectedVoltageScale by remember { mutableStateOf(EcgVoltageScale.GAIN_10) }
+    val context = LocalContext.current
+    val palette = clinicalColors()
+
+    // All Tools settings are persisted so the live monitor always keeps the setting
+    // chosen once (e.g. 60s (6 Rows)), across tab switches and app restarts.
+    var displayMode by remember { mutableStateOf(AppPreferences.getMonitorDisplayMode(context)) }
+    var selectedTimeScale by remember { mutableStateOf(AppPreferences.getMonitorTimeScale(context)) }
+    var selectedVoltageScale by remember { mutableStateOf(AppPreferences.getMonitorVoltageScale(context)) }
     var toolsExpanded by remember { mutableStateOf(false) }
-    var calipersEnabled by remember { mutableStateOf(false) }
+    var calipersEnabled by remember { mutableStateOf(AppPreferences.isMonitorCalipersEnabled(context)) }
     var caliperX by remember { mutableFloatStateOf(-1f) }
     var caliperY by remember { mutableFloatStateOf(-1f) }
+
+    fun setDisplayMode(mode: EcgDisplayMode) {
+        displayMode = mode
+        AppPreferences.setMonitorDisplayMode(context, mode)
+    }
+
+    fun setTimeScale(scale: EcgTimeScale) {
+        selectedTimeScale = scale
+        AppPreferences.setMonitorTimeScale(context, scale)
+    }
+
+    fun setVoltageScale(scale: EcgVoltageScale) {
+        selectedVoltageScale = scale
+        AppPreferences.setMonitorVoltageScale(context, scale)
+    }
+
+    fun setCalipersEnabled(enabled: Boolean) {
+        calipersEnabled = enabled
+        AppPreferences.setMonitorCalipersEnabled(context, enabled)
+    }
 
     val waveformPath = remember { Path() }
 
@@ -118,8 +142,8 @@ fun RealtimeEcgCanvas(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White)
-            .border(1.dp, ClinicalBorder, RoundedCornerShape(14.dp))
+            .background(palette.surface)
+            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -134,19 +158,19 @@ fun RealtimeEcgCanvas(
                     text = "Live Single-Lead ECG",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
+                    color = palette.textPrimary
                 )
                 Text(
                     text = "130 Hz • ${selectedTimeScale.label} • ${selectedVoltageScale.label}",
                     fontSize = 11.sp,
-                    color = ClinicalTextSecondary
+                    color = palette.textSecondary
                 )
             }
 
             OutlinedButton(
                 onClick = { toolsExpanded = !toolsExpanded },
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, if (toolsExpanded || calipersEnabled) MedicalTeal else ClinicalBorder),
+                border = BorderStroke(1.dp, if (toolsExpanded || calipersEnabled) MedicalTeal else palette.border),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("btn_monitor_tools")
@@ -154,7 +178,7 @@ fun RealtimeEcgCanvas(
                 Icon(
                     imageVector = Icons.Default.Build,
                     contentDescription = "ECG Tools",
-                    tint = if (toolsExpanded || calipersEnabled) MedicalTeal else ClinicalTextPrimary,
+                    tint = if (toolsExpanded || calipersEnabled) MedicalTeal else palette.textPrimary,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -162,13 +186,13 @@ fun RealtimeEcgCanvas(
                     text = "Tools",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (toolsExpanded || calipersEnabled) MedicalTeal else ClinicalTextPrimary
+                    color = if (toolsExpanded || calipersEnabled) MedicalTeal else palette.textPrimary
                 )
                 Spacer(modifier = Modifier.width(2.dp))
                 Icon(
                     imageVector = if (toolsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = null,
-                    tint = if (toolsExpanded || calipersEnabled) MedicalTeal else ClinicalTextSecondary,
+                    tint = if (toolsExpanded || calipersEnabled) MedicalTeal else palette.textSecondary,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -183,8 +207,8 @@ fun RealtimeEcgCanvas(
                 .fillMaxWidth()
                 .height(canvasHeight)
                 .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFFFAFAFA))
-                .border(1.dp, Color(0xFF455A64), RoundedCornerShape(8.dp))
+                .background(palette.paperBg)
+                .border(1.dp, palette.border, RoundedCornerShape(8.dp))
                 .pointerInput(interactiveCalipers, isPaused) {
                     if (interactiveCalipers) {
                         detectDragGestures { change, _ ->
@@ -210,11 +234,11 @@ fun RealtimeEcgCanvas(
                 val w = size.width
                 val h = size.height
 
-                drawClinicalGrid(w, h)
+                drawClinicalGrid(w, h, palette)
 
                 if (buffer.isEmpty()) {
                     val emptyPaint = Paint().apply {
-                        color = android.graphics.Color.GRAY
+                        color = if (palette.isDark) android.graphics.Color.rgb(224, 230, 237) else android.graphics.Color.GRAY
                         textSize = 26f
                         isAntiAlias = true
                         textAlign = Paint.Align.CENTER
@@ -233,7 +257,7 @@ fun RealtimeEcgCanvas(
                     val bufferLen = buffer.size
 
                     val textPaint = Paint().apply {
-                        color = android.graphics.Color.DKGRAY
+                        color = if (palette.isDark) android.graphics.Color.rgb(224, 230, 237) else android.graphics.Color.DKGRAY
                         textSize = 18f
                         isAntiAlias = true
                     }
@@ -244,7 +268,7 @@ fun RealtimeEcgCanvas(
                         val timeOffsetSec = (numRows - 1 - r) * 10
 
                         drawLine(
-                            color = Color(0xFFB0BEC5),
+                            color = palette.paperGridMajor,
                             start = Offset(0f, rowMidY),
                             end = Offset(w, rowMidY),
                             strokeWidth = 0.8f
@@ -252,7 +276,7 @@ fun RealtimeEcgCanvas(
 
                         if (r > 0) {
                             drawLine(
-                                color = Color(0xFFCFD8DC),
+                                color = palette.border,
                                 start = Offset(0f, rowTop),
                                 end = Offset(w, rowTop),
                                 strokeWidth = 1f
@@ -273,7 +297,7 @@ fun RealtimeEcgCanvas(
                             lineTo(calX + calW - 2f, rowMidY)
                             lineTo(calX + calW, rowMidY)
                         }
-                        drawPath(path = calPath, color = Color(0xFF37474F), style = Stroke(width = 1.5f))
+                        drawPath(path = calPath, color = palette.textSecondary, style = Stroke(width = 1.5f))
 
                         val startPlotX = calX + calW + 6f
                         val plotWidth = w - startPlotX - 6f
@@ -302,7 +326,7 @@ fun RealtimeEcgCanvas(
                         if (rowStarted) {
                             drawPath(
                                 path = waveformPath,
-                                color = if (r == numRows - 1) MedicalTeal else Color(0xFF1E293B),
+                                color = if (r == numRows - 1) MedicalTeal else palette.paperTrace,
                                 style = Stroke(width = 1.8f)
                             )
                         }
@@ -310,7 +334,7 @@ fun RealtimeEcgCanvas(
                 } else {
                     val midY = h / 2f
                     drawLine(
-                        color = Color(0xFF90A4AE),
+                        color = palette.paperGridMajor,
                         start = Offset(0f, midY),
                         end = Offset(w, midY),
                         strokeWidth = 1.0f
@@ -327,7 +351,7 @@ fun RealtimeEcgCanvas(
                         lineTo(calStartX + calWidth - 4f, midY)
                         lineTo(calStartX + calWidth, midY)
                     }
-                    drawPath(path = calPath, color = Color(0xFF263238), style = Stroke(width = 2.0f))
+                    drawPath(path = calPath, color = palette.textSecondary, style = Stroke(width = 2.0f))
 
                     waveformPath.reset()
                     val totalBufferSamples = buffer.size
@@ -353,7 +377,7 @@ fun RealtimeEcgCanvas(
                     }
 
                     if (started) {
-                        drawPath(path = waveformPath, color = Color(0xFF0D1B2A), style = Stroke(width = 2.2f))
+                        drawPath(path = waveformPath, color = palette.paperTrace, style = Stroke(width = 2.2f))
                     }
 
                     if (calipersEnabled && caliperX >= 0f && caliperY >= 0f) {
@@ -426,8 +450,8 @@ fun RealtimeEcgCanvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(ClinicalCardBg)
-                    .border(BorderStroke(1.dp, ClinicalBorder), RoundedCornerShape(10.dp))
+                    .background(palette.cardBg)
+                    .border(BorderStroke(1.dp, palette.border), RoundedCornerShape(10.dp))
                     .padding(12.dp)
                     .testTag("panel_monitor_tools"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -438,7 +462,7 @@ fun RealtimeEcgCanvas(
                         text = "Sweep Speed",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MedicalNavy
+                        color = palette.strongText
                     )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -447,7 +471,7 @@ fun RealtimeEcgCanvas(
                         EcgTimeScale.entries.forEach { scale ->
                             FilterChip(
                                 selected = selectedTimeScale == scale,
-                                onClick = { selectedTimeScale = scale },
+                                onClick = { setTimeScale(scale) },
                                 label = { Text(scale.label, fontSize = 11.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MedicalTeal,
@@ -465,7 +489,7 @@ fun RealtimeEcgCanvas(
                         text = "Gain",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MedicalNavy
+                        color = palette.strongText
                     )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -474,7 +498,7 @@ fun RealtimeEcgCanvas(
                         EcgVoltageScale.entries.forEach { voltage ->
                             FilterChip(
                                 selected = selectedVoltageScale == voltage,
-                                onClick = { selectedVoltageScale = voltage },
+                                onClick = { setVoltageScale(voltage) },
                                 label = { Text(voltage.label, fontSize = 11.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = Color(0xFF37474F),
@@ -486,7 +510,7 @@ fun RealtimeEcgCanvas(
                     }
                 }
 
-                HorizontalDivider(color = ClinicalBorder.copy(alpha = 0.7f))
+                HorizontalDivider(color = palette.border.copy(alpha = 0.7f))
 
                 // Layout & Calipers
                 Row(
@@ -498,12 +522,12 @@ fun RealtimeEcgCanvas(
                         selected = calipersEnabled,
                         onClick = {
                             val next = !calipersEnabled
-                            calipersEnabled = next
+                            setCalipersEnabled(next)
                             if (!next) {
                                 caliperX = -1f
                                 caliperY = -1f
                             } else if (displayMode == EcgDisplayMode.MULTI_ROW_60S) {
-                                displayMode = EcgDisplayMode.SINGLE_SWEEP
+                                setDisplayMode(EcgDisplayMode.SINGLE_SWEEP)
                             }
                         },
                         label = { Text("Calipers", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
@@ -515,7 +539,7 @@ fun RealtimeEcgCanvas(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MedicalNavy,
+                            selectedContainerColor = palette.strongSurface,
                             selectedLabelColor = Color.White,
                             selectedLeadingIconColor = Color.White
                         ),
@@ -524,7 +548,7 @@ fun RealtimeEcgCanvas(
 
                     FilterChip(
                         selected = displayMode == EcgDisplayMode.SINGLE_SWEEP,
-                        onClick = { displayMode = EcgDisplayMode.SINGLE_SWEEP },
+                        onClick = { setDisplayMode(EcgDisplayMode.SINGLE_SWEEP) },
                         label = { Text("Single Sweep", fontSize = 11.sp) },
                         leadingIcon = {
                             Icon(
@@ -544,8 +568,8 @@ fun RealtimeEcgCanvas(
                     FilterChip(
                         selected = displayMode == EcgDisplayMode.MULTI_ROW_60S,
                         onClick = {
-                            displayMode = EcgDisplayMode.MULTI_ROW_60S
-                            calipersEnabled = false
+                            setDisplayMode(EcgDisplayMode.MULTI_ROW_60S)
+                            setCalipersEnabled(false)
                         },
                         label = { Text("60s (6 Rows)", fontSize = 11.sp) },
                         leadingIcon = {
@@ -572,7 +596,7 @@ fun RealtimeEcgCanvas(
                             "Tap or drag anywhere on the trace to move caliper crosshair (approximate mV)."
                         },
                         fontSize = 11.sp,
-                        color = ClinicalTextSecondary
+                        color = palette.textSecondary
                     )
                 }
             }
@@ -580,13 +604,13 @@ fun RealtimeEcgCanvas(
     }
 }
 
-private fun DrawScope.drawClinicalGrid(width: Float, height: Float) {
+private fun DrawScope.drawClinicalGrid(width: Float, height: Float, palette: ClinicalPalette) {
     val pxPerMm = 4.2f
     val minorStep = pxPerMm * 1f
     val majorStep = pxPerMm * 5f
 
-    val minorGridColor = Color(0xFFFFEBEE)
-    val majorGridColor = Color(0xFFFFCDD2)
+    val minorGridColor = palette.paperGridMinor
+    val majorGridColor = palette.paperGridMajor
 
     var x = 0f
     while (x <= width) {

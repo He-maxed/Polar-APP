@@ -54,11 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.ArrhythmiaSnapshot
 import com.example.model.RhythmEventType
 import com.example.model.SymptomEntry
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
@@ -137,7 +133,7 @@ fun SymptomEditorDialog(
                     text = if (initialEntry != null) "Edit Symptom Details" else "Log / Back-date Symptom",
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
             }
         },
@@ -151,14 +147,14 @@ fun SymptomEditorDialog(
                 Text(
                     text = "Symptoms are stored separately and never affect PAC, PVC, or SVT counts.",
                     fontSize = 11.sp,
-                    color = ClinicalTextSecondary
+                    color = clinicalColors().textSecondary
                 )
 
                 Text(
                     text = "Symptom Type",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -193,7 +189,7 @@ fun SymptomEditorDialog(
                     text = "Severity (optional)",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -225,14 +221,14 @@ fun SymptomEditorDialog(
                     text = "When did it happen? (Back-date)",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .background(ClinicalCardBg)
-                        .border(1.dp, ClinicalBorder, RoundedCornerShape(8.dp))
+                        .background(clinicalColors().cardBg)
+                        .border(1.dp, clinicalColors().border, RoundedCornerShape(8.dp))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -253,7 +249,7 @@ fun SymptomEditorDialog(
                                 text = dateTimeFmt.format(Date(eventTimestampMs)),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = ClinicalTextPrimary
+                                color = clinicalColors().textPrimary
                             )
                         }
                         if (isBackDated) {
@@ -367,7 +363,7 @@ fun SymptomRowCard(
         "Severe" -> MedicalRed
         "Moderate" -> MedicalOrange
         "Mild" -> MedicalTeal
-        else -> ClinicalTextSecondary
+        else -> clinicalColors().textSecondary
     }
 
     Card(
@@ -375,8 +371,8 @@ fun SymptomRowCard(
             .fillMaxWidth()
             .testTag("symptom_card_${entry.id}"),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-        border = BorderStroke(1.dp, ClinicalBorder)
+        colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
+        border = BorderStroke(1.dp, clinicalColors().border)
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -396,7 +392,7 @@ fun SymptomRowCard(
                             text = entry.tag.ifBlank { "Marked Symptom" },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ClinicalTextPrimary
+                            color = clinicalColors().textPrimary
                         )
                         if (entry.severity.isNotBlank()) {
                             Text(
@@ -433,7 +429,7 @@ fun SymptomRowCard(
                             }
                         },
                         fontSize = 11.sp,
-                        color = ClinicalTextSecondary
+                        color = clinicalColors().textSecondary
                     )
                 }
 
@@ -486,7 +482,7 @@ fun SymptomRowCard(
                 Text(
                     text = entry.notes,
                     fontSize = 12.sp,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
             }
 
@@ -518,14 +514,14 @@ fun SymptomRowCard(
                         .fillMaxWidth()
                         .height(52.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(ClinicalCardBg)
-                        .border(1.dp, ClinicalBorder, RoundedCornerShape(8.dp)),
+                        .background(clinicalColors().cardBg)
+                        .border(1.dp, clinicalColors().border, RoundedCornerShape(8.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "No ECG data recorded at this timestamp",
                         fontSize = 11.sp,
-                        color = ClinicalTextSecondary
+                        color = clinicalColors().textSecondary
                     )
                 }
             }

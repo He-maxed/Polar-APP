@@ -60,9 +60,9 @@ import com.example.ui.screens.HrvView
 import com.example.ui.screens.OscilloscopeView
 import com.example.ui.screens.PeriodicResearchView
 import com.example.ui.screens.SavedSessionsView
+import com.example.model.FalsePositiveMatcher
 import com.example.ui.screens.WaveAnalysisView
-import com.example.ui.theme.ClinicalBg
-import com.example.ui.theme.ClinicalSurface
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalTeal
 import com.example.ui.theme.MyApplicationTheme
 
@@ -163,15 +163,28 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MyApplicationTheme {
-                MainAppScreen(viewModel = viewModel)
+            val context = LocalContext.current
+            var darkTheme by remember { mutableStateOf(AppPreferences.isDarkMode(context)) }
+            MyApplicationTheme(darkTheme = darkTheme) {
+                MainAppScreen(
+                    viewModel = viewModel,
+                    darkTheme = darkTheme,
+                    onToggleDarkTheme = { enabled ->
+                        darkTheme = enabled
+                        AppPreferences.setDarkMode(context, enabled)
+                    }
+                )
             }
         }
     }
 }
 
 @Composable
-fun MainAppScreen(viewModel: MainViewModel) {
+fun MainAppScreen(
+    viewModel: MainViewModel,
+    darkTheme: Boolean = false,
+    onToggleDarkTheme: (Boolean) -> Unit = {}
+) {
     val connectionState by viewModel.connectionState.collectAsState()
     val batteryLevel by viewModel.batteryLevel.collectAsState()
     val heartRate by viewModel.currentHeartRate.collectAsState()
@@ -207,6 +220,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
     val analysisSourceMode by viewModel.analysisSourceMode.collectAsState()
     val rhythmEvents by viewModel.rhythmEvents.collectAsState()
     val capturedArrhythmias by viewModel.capturedArrhythmias.collectAsState()
+    val falsePositives by viewModel.falsePositives.collectAsState()
     val holterReport by viewModel.holterReport.collectAsState()
     val symptoms by viewModel.symptoms.collectAsState()
     val lastMarkedSymptom by viewModel.lastMarkedSymptom.collectAsState()
@@ -405,6 +419,8 @@ fun MainAppScreen(viewModel: MainViewModel) {
 
     if (showAdvancedSettingsDialog) {
         AdvancedSettingsDialog(
+            darkTheme = darkTheme,
+            onToggleDarkTheme = onToggleDarkTheme,
             rootKeepAliveState = rootKeepAliveState,
             allSurvivalPermissionsGranted = allSurvivalPermsOk,
             onOpenPermissionsGuard = { showPermissionsGuardDialog = true },
@@ -429,7 +445,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = ClinicalBg,
+        containerColor = clinicalColors().bg,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             ClinicalTopBar(
@@ -489,6 +505,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
                             viewModel.exportSnapshotPdf(context, snap, openOrShare = false)
                         },
                         onOpenSnapshotInStrip = { snap -> viewModel.jumpToSnapshot(snap) },
+                        onRemoveFalsePositive = { snap -> viewModel.markSnapshotAsFalsePositive(snap) },
                         onOpenAllSnapshots = { viewModel.selectTab(AppTab.ARRHYTHMIA_SNAPSHOTS) },
                         symptoms = symptoms,
                         lastMarkedSymptom = lastMarkedSymptom,
@@ -576,6 +593,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
                             viewModel.exportSnapshotPdf(context, snap, openOrShare = false)
                         },
                         onInspectFullStrip = { snap -> viewModel.jumpToSnapshot(snap) },
+                        onRemoveFalsePositive = { snap -> viewModel.markSnapshotAsFalsePositive(snap) },
                         onViewAllSnapshots = { viewModel.selectTab(AppTab.ARRHYTHMIA_SNAPSHOTS) },
                         onBack = { viewModel.selectTab(AppTab.PERIODIC) },
                         symptoms = symptoms,
@@ -590,7 +608,11 @@ fun MainAppScreen(viewModel: MainViewModel) {
                     )
                 }
                 AppTab.ARRHYTHMIA_SNAPSHOTS -> {
-                    val snapsToDisplay = if (capturedArrhythmias.isNotEmpty()) capturedArrhythmias else liveSnapshots
+                    val snapsToDisplay = if (capturedArrhythmias.isNotEmpty()) {
+                        capturedArrhythmias
+                    } else {
+                        liveSnapshots.filterNot { FalsePositiveMatcher.matchesSnapshot(it, falsePositives) }
+                    }
                     ArrhythmiaSnapshotsView(
                         snapshots = snapsToDisplay,
                         onExportSnapshotPdf = { snap -> viewModel.exportSnapshotPdf(context, snap, openOrShare = true) },
@@ -599,7 +621,11 @@ fun MainAppScreen(viewModel: MainViewModel) {
                             viewModel.exportSnapshotPdf(context, snap, openOrShare = false)
                         },
                         onInspectFullStrip = { snap -> viewModel.jumpToSnapshot(snap) },
-                        onBack = { viewModel.selectTab(AppTab.PERIODIC) }
+                        onBack = { viewModel.selectTab(AppTab.PERIODIC) },
+                        falsePositiveMarks = falsePositives,
+                        onRemoveFalsePositive = { snap -> viewModel.markSnapshotAsFalsePositive(snap) },
+                        onRestoreFalsePositive = { mark -> viewModel.restoreFalsePositiveMark(mark) },
+                        onClearFalsePositiveMarks = { viewModel.clearAllFalsePositiveMarks() }
                     )
                 }
                 AppTab.SAVED_RECORDINGS -> {

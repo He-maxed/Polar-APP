@@ -65,24 +65,12 @@ import com.example.ui.AppTab
 import com.example.ui.DetailedEcgViewState
 import com.example.ui.components.HeartRateTrendChart
 import com.example.ui.components.StSegmentChart
-import com.example.ui.theme.ClinicalBg
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalBlue
 import com.example.ui.theme.MedicalGreen
-import com.example.ui.theme.MedicalNavy
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
-import com.example.ui.theme.SvebBlueBg
-import com.example.ui.theme.SvebBlueText
-import com.example.ui.theme.TotalGrayBg
-import com.example.ui.theme.TotalGrayText
-import com.example.ui.theme.VebPinkBg
-import com.example.ui.theme.VebPinkText
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -117,7 +105,7 @@ fun PeriodicResearchView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ClinicalBg)
+            .background(clinicalColors().bg)
             .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -144,7 +132,7 @@ fun PeriodicResearchView(
                 onClick = { onNavigateTab(AppTab.SAVED_RECORDINGS) },
                 label = { Text("Saved Recordings", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MedicalNavy,
+                    selectedContainerColor = clinicalColors().strongSurface,
                     selectedLabelColor = Color.White
                 ),
                 modifier = Modifier
@@ -174,7 +162,7 @@ fun PeriodicResearchView(
         ) {
             Button(
                 onClick = { onNavigateTab(AppTab.HOLTER_REPORT) },
-                colors = ButtonDefaults.buttonColors(containerColor = MedicalNavy),
+                colors = ButtonDefaults.buttonColors(containerColor = clinicalColors().strongSurface),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -205,7 +193,7 @@ fun PeriodicResearchView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
@@ -237,7 +225,7 @@ fun PeriodicResearchView(
                 Text(
                     text = "SVEB (PAC / Supraventricular) · VEB (PVC / Ventricular)",
                     fontSize = 12.sp,
-                    color = ClinicalTextSecondary,
+                    color = clinicalColors().textSecondary,
                     fontWeight = FontWeight.Medium
                 )
 
@@ -245,20 +233,20 @@ fun PeriodicResearchView(
                     text = "Analyzed Session: $sessionTimestamp",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
 
                 Text(
                     text = "Duration: $sessionDuration",
                     fontSize = 12.sp,
-                    color = ClinicalTextSecondary
+                    color = clinicalColors().textSecondary
                 )
 
                 val qualityColor = when (signalQuality.state) {
                     SignalQualityState.POOR_SKIN_CONTACT -> MedicalRed
                     SignalQualityState.MOTION_ARTIFACT -> MedicalOrange
                     SignalQualityState.GOOD_CONTACT -> MedicalGreen
-                    SignalQualityState.UNKNOWN -> ClinicalTextSecondary
+                    SignalQualityState.UNKNOWN -> clinicalColors().textSecondary
                 }
                 Text(
                     text = if (signalQuality.state == SignalQualityState.UNKNOWN) {
@@ -290,22 +278,22 @@ fun PeriodicResearchView(
                     StatPillBox(
                         label = "SVEB (PAC)",
                         value = if (hasAnalyzedData) svebCount.toString() else "-",
-                        bgColor = SvebBlueBg,
-                        textColor = SvebBlueText,
+                        bgColor = clinicalColors().svebBlueBg,
+                        textColor = clinicalColors().svebBlueText,
                         modifier = Modifier.weight(1f)
                     )
                     StatPillBox(
                         label = "VEB (PVC)",
                         value = if (hasAnalyzedData) vebCount.toString() else "-",
-                        bgColor = VebPinkBg,
-                        textColor = VebPinkText,
+                        bgColor = clinicalColors().vebPinkBg,
+                        textColor = clinicalColors().vebPinkText,
                         modifier = Modifier.weight(1f)
                     )
                     StatPillBox(
                         label = "Total",
                         value = if (hasAnalyzedData) totalExtrasystoles.toString() else "-",
-                        bgColor = TotalGrayBg,
-                        textColor = TotalGrayText,
+                        bgColor = clinicalColors().totalGrayBg,
+                        textColor = clinicalColors().totalGrayText,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -450,7 +438,7 @@ fun PeriodicResearchView(
                     .testTag("btn_diagnostic"),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = if (showDiagnosisCard) MedicalTeal else ClinicalTextSecondary
+                    contentColor = if (showDiagnosisCard) MedicalTeal else clinicalColors().textSecondary
                 )
             ) {
                 Row(
@@ -476,7 +464,7 @@ fun PeriodicResearchView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
@@ -495,7 +483,7 @@ fun PeriodicResearchView(
                         text = "Detected Arrhythmias & Rhythm Events",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                 }
 
@@ -535,7 +523,7 @@ fun PeriodicResearchView(
                     Text(
                         text = if (arrhythmiaEvents.isEmpty()) "No arrhythmias detected in this session." else "No events match the selected arrhythmia filters.",
                         fontSize = 12.sp,
-                        color = ClinicalTextSecondary,
+                        color = clinicalColors().textSecondary,
                         lineHeight = 17.sp
                     )
                 } else {
@@ -546,8 +534,8 @@ fun PeriodicResearchView(
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = ClinicalCardBg),
-                            border = BorderStroke(1.dp, ClinicalBorder)
+                            colors = CardDefaults.cardColors(containerColor = clinicalColors().cardBg),
+                            border = BorderStroke(1.dp, clinicalColors().border)
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
@@ -568,13 +556,13 @@ fun PeriodicResearchView(
                                         text = "$startStr - $endStr",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = ClinicalTextSecondary
+                                        color = clinicalColors().textSecondary
                                     )
                                 }
                                 Text(
                                     text = event.details,
                                     fontSize = 12.sp,
-                                    color = ClinicalTextPrimary,
+                                    color = clinicalColors().textPrimary,
                                     lineHeight = 16.sp
                                 )
                                 Row(
@@ -586,7 +574,7 @@ fun PeriodicResearchView(
                                         text = String.format(Locale.US, "Duration: %.1fs", event.durationSeconds),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = ClinicalTextSecondary
+                                        color = clinicalColors().textSecondary
                                     )
                                     OutlinedButton(
                                         onClick = { onJumpToSnippet(event.startTimestampMs) },
@@ -612,7 +600,7 @@ fun PeriodicResearchView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -620,7 +608,7 @@ fun PeriodicResearchView(
                     text = "Evolution of ectopy over time",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -629,8 +617,8 @@ fun PeriodicResearchView(
                         .fillMaxWidth()
                         .height(130.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(ClinicalCardBg)
-                        .border(1.dp, ClinicalBorder, RoundedCornerShape(8.dp))
+                        .background(clinicalColors().cardBg)
+                        .border(1.dp, clinicalColors().border, RoundedCornerShape(8.dp))
                         .padding(8.dp)
                 ) {
                     EvolutionExtrasystolesChart(rhythmEvents = rhythmEvents.filter { it.type.isArrhythmia })
@@ -643,7 +631,7 @@ fun PeriodicResearchView(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+                colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 Column(
@@ -662,7 +650,7 @@ fun PeriodicResearchView(
                             text = "Electrophysiology Summary (Real Telemetry)",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ClinicalTextPrimary
+                            color = clinicalColors().textPrimary
                         )
                     }
 
@@ -672,7 +660,7 @@ fun PeriodicResearchView(
                             text = "No ECG beats analyzed yet. Stream Live ECG from your Polar H10 or open a saved recording to compute real rhythm findings.",
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
-                            color = ClinicalTextSecondary
+                            color = clinicalColors().textSecondary
                         )
                     } else {
                         findings.forEach { finding ->
@@ -680,7 +668,7 @@ fun PeriodicResearchView(
                                 text = "• $finding",
                                 fontSize = 12.sp,
                                 lineHeight = 18.sp,
-                                color = ClinicalTextPrimary
+                                color = clinicalColors().textPrimary
                             )
                         }
                     }

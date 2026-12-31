@@ -784,6 +784,41 @@ interface SymptomEntryDao {
     suspend fun deleteForSession(sessionId: String)
 }
 
+/**
+ * User-confirmed false-positive result marks. Marked results are excluded from
+ * snapshot lists, event counts, beat counts, and Holter reports for the session.
+ */
+@Entity(
+    tableName = "false_positive_marks",
+    indices = [
+        Index(value = ["sessionId", "timestampMs"])
+    ]
+)
+data class FalsePositiveMarkEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val sessionId: String,
+    val eventType: String,
+    val timestampMs: Long,
+    val endTimestampMs: Long = timestampMs,
+    val markedAtMs: Long = System.currentTimeMillis()
+)
+
+@Dao
+interface FalsePositiveMarkDao {
+    @Query("SELECT * FROM false_positive_marks WHERE sessionId = :sessionId ORDER BY timestampMs ASC")
+    suspend fun getForSession(sessionId: String): List<FalsePositiveMarkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(mark: FalsePositiveMarkEntity): Long
+
+    @Query("DELETE FROM false_positive_marks WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM false_positive_marks WHERE sessionId = :sessionId")
+    suspend fun deleteForSession(sessionId: String)
+}
+
 @Database(
     entities = [
         RecordingSessionEntity::class,
@@ -794,9 +829,10 @@ interface SymptomEntryDao {
         DetectionLogEntity::class,
         BeatRecordEntity::class,
         GapRecordEntity::class,
-        SymptomEntryEntity::class
+        SymptomEntryEntity::class,
+        FalsePositiveMarkEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -809,6 +845,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun beatRecordDao(): BeatRecordDao
     abstract fun gapRecordDao(): GapRecordDao
     abstract fun symptomEntryDao(): SymptomEntryDao
+    abstract fun falsePositiveMarkDao(): FalsePositiveMarkDao
 
     companion object {
         @Volatile
@@ -1004,6 +1041,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `false_positive_marks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `sessionId` TEXT NOT NULL,
+                        `eventType` TEXT NOT NULL,
+                        `timestampMs` INTEGER NOT NULL,
+                        `endTimestampMs` INTEGER NOT NULL,
+                        `markedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_false_positive_marks_sessionId_timestampMs` ON `false_positive_marks` (`sessionId`, `timestampMs`)"
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -1011,7 +1068,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "polar_ecg_clinical.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                 INSTANCE = instance
                 instance

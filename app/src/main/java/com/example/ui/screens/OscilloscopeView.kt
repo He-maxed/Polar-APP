@@ -56,13 +56,8 @@ import com.example.ui.components.ArrhythmiaSnapshotInspectorDialog
 import com.example.ui.components.RealtimeEcgCanvas
 import com.example.ui.components.SymptomEditorDialog
 import com.example.ui.components.SymptomRowCard
-import com.example.ui.theme.ClinicalBg
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalGreen
-import com.example.ui.theme.MedicalNavy
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
@@ -89,6 +84,7 @@ fun OscilloscopeView(
     onExportSnapshotPdf: (ArrhythmiaSnapshot) -> Unit = {},
     onSaveSnapshotPdf: (ArrhythmiaSnapshot) -> Unit = {},
     onOpenSnapshotInStrip: (ArrhythmiaSnapshot) -> Unit = {},
+    onRemoveFalsePositive: (ArrhythmiaSnapshot) -> Unit = {},
     onOpenAllSnapshots: () -> Unit = {},
     symptoms: List<SymptomEntry> = emptyList(),
     lastMarkedSymptom: SymptomEntry? = null,
@@ -143,7 +139,7 @@ fun OscilloscopeView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ClinicalBg)
+            .background(clinicalColors().bg)
             .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -230,7 +226,7 @@ fun OscilloscopeView(
                         text = statusMessage,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
@@ -271,7 +267,7 @@ fun OscilloscopeView(
 
         val (contactLabel, contactColor) = when {
             connectionState !is BleConnectionState.Connected && signalQuality.state == SignalQualityState.UNKNOWN ->
-                "No Strap" to ClinicalTextSecondary
+                "No Strap" to clinicalColors().textSecondary
             signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT ->
                 "Poor" to MedicalRed
             signalQuality.state == SignalQualityState.MOTION_ARTIFACT ->
@@ -283,7 +279,7 @@ fun OscilloscopeView(
         }
 
         val batteryColor = when {
-            batteryPercent <= 0 -> ClinicalTextSecondary
+            batteryPercent <= 0 -> clinicalColors().textSecondary
             batteryPercent <= 15 -> MedicalRed
             batteryPercent <= 30 -> MedicalOrange
             else -> MedicalGreen
@@ -301,7 +297,7 @@ fun OscilloscopeView(
                     icon = Icons.Default.Favorite,
                     label = "Heart Rate",
                     value = if (heartRateBpm > 0) "$heartRateBpm bpm" else "-- bpm",
-                    accentColor = if (heartRateBpm > 0) MedicalRed else ClinicalTextSecondary,
+                    accentColor = if (heartRateBpm > 0) MedicalRed else clinicalColors().textSecondary,
                     testTag = "tile_monitor_hr",
                     modifier = Modifier.weight(1f)
                 )
@@ -309,7 +305,7 @@ fun OscilloscopeView(
                     icon = Icons.Default.Schedule,
                     label = if (isRecording) "Recording" else "Elapsed",
                     value = recTimeText,
-                    accentColor = if (isRecording) MedicalRed else ClinicalTextSecondary,
+                    accentColor = if (isRecording) MedicalRed else clinicalColors().textSecondary,
                     testTag = "tile_monitor_time",
                     modifier = Modifier.weight(1f)
                 )
@@ -350,7 +346,7 @@ fun OscilloscopeView(
         // Large Primary "I feel something" Button
         Button(
             onClick = { onQuickMarkSymptom() },
-            colors = ButtonDefaults.buttonColors(containerColor = MedicalNavy),
+            colors = ButtonDefaults.buttonColors(containerColor = clinicalColors().strongSurface),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -384,13 +380,13 @@ fun OscilloscopeView(
             Icon(
                 imageVector = Icons.Default.Schedule,
                 contentDescription = "Log earlier symptom",
-                tint = MedicalNavy,
+                tint = clinicalColors().strongText,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "Log earlier symptom",
-                color = MedicalNavy,
+                color = clinicalColors().strongText,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -458,7 +454,7 @@ fun OscilloscopeView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             Column(
@@ -482,7 +478,7 @@ fun OscilloscopeView(
                             text = "Captured Events (${liveSnapshots.size})",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ClinicalTextPrimary
+                            color = clinicalColors().textPrimary
                         )
                     }
 
@@ -506,7 +502,7 @@ fun OscilloscopeView(
                             "${rhythmEvents.size} event(s) logged; collecting lead snapshot buffer."
                         },
                         fontSize = 12.sp,
-                        color = ClinicalTextSecondary,
+                        color = clinicalColors().textSecondary,
                         lineHeight = 17.sp
                     )
                 } else {
@@ -514,7 +510,8 @@ fun OscilloscopeView(
                         ArrhythmiaSnapshotCard(
                             snapshot = snap,
                             onInspect = { inspectedSnapshot = snap },
-                            onExportPdf = { onExportSnapshotPdf(snap) }
+                            onExportPdf = { onExportSnapshotPdf(snap) },
+                            onRemoveFalsePositive = { onRemoveFalsePositive(snap) }
                         )
                     }
                 }
@@ -526,7 +523,7 @@ fun OscilloscopeView(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+                colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Column(
@@ -537,7 +534,7 @@ fun OscilloscopeView(
                         text = "Marked Symptoms (${symptoms.size})",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                     symptoms.take(5).forEach { entry ->
                         SymptomRowCard(
@@ -565,8 +562,8 @@ private fun MonitorMetricTile(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(ClinicalSurface)
-            .border(BorderStroke(1.dp, ClinicalBorder), RoundedCornerShape(12.dp))
+            .background(clinicalColors().surface)
+            .border(BorderStroke(1.dp, clinicalColors().border), RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
@@ -582,13 +579,13 @@ private fun MonitorMetricTile(
             Text(
                 text = label,
                 fontSize = 10.sp,
-                color = ClinicalTextSecondary,
+                color = clinicalColors().textSecondary,
                 fontWeight = FontWeight.Medium
             )
             Text(
                 text = value,
                 fontSize = 14.sp,
-                color = ClinicalTextPrimary,
+                color = clinicalColors().textPrimary,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1
             )

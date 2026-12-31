@@ -36,10 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalGreen
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
@@ -74,7 +71,7 @@ fun PermissionsGuardDialog(
                     text = "Background Permissions",
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
             }
         },
@@ -86,7 +83,7 @@ fun PermissionsGuardDialog(
                 Text(
                     text = "Grant these permissions so recordings continue smoothly while the screen is locked.",
                     fontSize = 12.sp,
-                    color = ClinicalTextSecondary,
+                    color = clinicalColors().textSecondary,
                     lineHeight = 17.sp
                 )
 
@@ -159,9 +156,9 @@ private fun PermissionStatusRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(ClinicalCardBg)
+            .background(clinicalColors().cardBg)
             .border(
-                BorderStroke(1.dp, if (granted) MedicalGreen.copy(alpha = 0.35f) else ClinicalBorder),
+                BorderStroke(1.dp, if (granted) MedicalGreen.copy(alpha = 0.35f) else clinicalColors().border),
                 RoundedCornerShape(10.dp)
             )
             .padding(10.dp),
@@ -184,12 +181,12 @@ private fun PermissionStatusRow(
                     text = title,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
                 Text(
                     text = subtitle,
                     fontSize = 11.sp,
-                    color = ClinicalTextSecondary,
+                    color = clinicalColors().textSecondary,
                     lineHeight = 14.sp
                 )
             }

@@ -16,6 +16,8 @@ import com.example.ble.PolarH10BleService
 import com.example.data.AppDatabase
 import com.example.data.DetectionLogEntity
 import com.example.data.EcgRepository
+import com.example.data.FalsePositiveMarkEntity
+import com.example.data.BeatRecordEntity
 import com.example.data.GapRecordEntity
 import com.example.data.HolterChunkCodec
 import com.example.data.HolterDataExporter
@@ -31,6 +33,7 @@ import com.example.model.ArrhythmiaSnapshot
 import com.example.model.BeatAnnotation
 import com.example.model.BeatType
 import com.example.model.EcgSample
+import com.example.model.FalsePositiveMatcher
 import com.example.model.HolterReportSummary
 import com.example.model.HourlyHolterStat
 import com.example.model.HrLogSample
@@ -181,6 +184,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _capturedArrhythmias = MutableStateFlow<List<ArrhythmiaSnapshot>>(emptyList())
     val capturedArrhythmias: StateFlow<List<ArrhythmiaSnapshot>> = _capturedArrhythmias.asStateFlow()
 
+    private val _falsePositives = MutableStateFlow<List<FalsePositiveMarkEntity>>(emptyList())
+    val falsePositives: StateFlow<List<FalsePositiveMarkEntity>> = _falsePositives.asStateFlow()
+
     private val _holterReport = MutableStateFlow<HolterReportSummary?>(null)
     val holterReport: StateFlow<HolterReportSummary?> = _holterReport.asStateFlow()
 
@@ -266,11 +272,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Reload persisted symptoms whenever active recording session changes
+        // Reload persisted symptoms and false-positive marks whenever active recording session changes
         viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
             PolarH10BleService.activeSessionId.collect { sid ->
                 if (analysisSourceMode.value == AnalysisSourceMode.CURRENT_SESSION) {
                     loadSymptomsForSession(sid ?: "live_unrecorded")
+                    _falsePositives.value = db.falsePositiveMarkDao().getForSession(sid ?: "live_unrecorded")
                 }
             }
         }
@@ -288,112 +295,197 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 delay(3500L)
                 if (analysisSourceMode.value != AnalysisSourceMode.CURRENT_SESSION) continue
                 try {
-                    val liveSamples = PolarH10BleService.getLiveEcgSnapshot(HolterSessionRecorder.MAX_LIVE_ECG_SAMPLES)
-                    if (liveSamples.size < 260) continue
-
-                    val fs = 130f
-                    val sig = FloatArray(liveSamples.size) { liveSamples[it].filteredMv }
-                    val raw = FloatArray(liveSamples.size) { liveSamples[it].microvolts / 1000f }
-                    val sampleTs = LongArray(liveSamples.size) { liveSamples[it].timestampMs }
-                    val startMs = sampleTs.first()
-                    val endMs = sampleTs.last()
-
-                    val peaks = QrsDetector.detectRPeaks(sig, fs)
-                    if (peaks.size < 2) continue
-
-                    val cls = BeatClassifier.classify(
-                        peaks = peaks,
-                        signal = sig,
-                        fs = fs,
-                        startTimestampMs = startMs,
-                        bleContactDetected = bleSkinContactStatus.value,
-                        sampleTimestampsMs = sampleTs
-                    )
-                    val waveRes = WaveAnalyzer.analyze(sig, peaks, fs)
-                    val rrArray = cls.annotations.map { it.rrIntervalMs }.toFloatArray()
-                    val timesArray = cls.annotations.map { it.timestampMs }.toLongArray()
-                    val ampArray = cls.annotations.map { it.rAmplitudeMv }.toFloatArray()
-                    val hrv = HrvCalculator.calculate(rrArray, timesArray, ampArray)
-
-                    val liveSnaps = PolarH10BleService.liveSnapshots.value
-                    val liveEvents = PolarH10BleService.liveRhythmEvents.value
-
-                    val svebTotal = maxOf(
-                        cls.svebCount,
-                        liveSnaps.count { it.type == RhythmEventType.PAC_ISOLATED || it.type == RhythmEventType.SVEB_RUN }
-                    )
-                    val vebTotal = maxOf(
-                        cls.vebCount,
-                        liveSnaps.count {
-                            it.type == RhythmEventType.PVC_ISOLATED ||
-                                it.type == RhythmEventType.VEB_COUPLET ||
-                                it.type == RhythmEventType.VEB_TRIPLET ||
-                                it.type == RhythmEventType.NSVT ||
-                                it.type == RhythmEventType.VEB_RUN ||
-                                it.type == RhythmEventType.AIVR
-                        }
-                    )
-                    val totalEctopies = svebTotal + vebTotal
-                    val effectiveStart = if (isRecording.value && PolarH10BleService.recordingStartTimestampMs.value > 0L) {
-                        PolarH10BleService.recordingStartTimestampMs.value
-                    } else if (PolarH10BleService.liveStreamStartMs.value > 0L) {
-                        PolarH10BleService.liveStreamStartMs.value
-                    } else startMs
-
-                    val spanSec = ((endMs - effectiveStart) / 1000L).coerceAtLeast(1L)
-                    val durSec = if (isRecording.value) {
-                        recordingDurationSeconds.value.coerceAtLeast(spanSec)
-                    } else {
-                        spanSec
-                    }
-
-                    fullSignalRaw.value = raw
-                    fullSignalCorrected.value = sig
-                    beatAnnotations.value = cls.annotations
-                    rhythmEvents.value = if (liveEvents.isNotEmpty()) liveEvents else cls.events.filter { it.type.isArrhythmia }
-                    _capturedArrhythmias.value = liveSnaps
-                    _stHistory.value = cls.stHistory
-                    _stEvents.value = cls.stEvents
-                    _signalQuality.value = cls.signalQuality
-                    _waveAnalysis.value = waveRes
-                    _hrvResult.value = hrv
-
-                    _svebCount.value = svebTotal
-                    _vebCount.value = vebTotal
-                    _totalExtrasystoles.value = totalEctopies
-                    _extrapolationPerDay.value = if (durSec >= 60L) {
-                        ((totalEctopies.toDouble() / durSec) * 86400.0).toInt()
-                    } else 0
-
-                    val accSnap = PolarH10BleService.getLiveAccSnapshot(HolterSessionRecorder.MAX_LIVE_ACC_SAMPLES)
-                    if (accSnap.isNotEmpty()) {
-                        val accMag = FloatArray(accSnap.size) { accSnap[it].magnitudeG }
-                        val accTs = LongArray(accSnap.size) { accSnap[it].timestampMs }
-                        _activityData.value = ActivityProcessor.process(accMag, accTs, svebTotal, vebTotal)
-                    }
-
-                    _sessionTimestamp.value = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(effectiveStart))
-                    _sessionDurationText.value = formatHms(durSec)
-                    _holterReport.value = HolterReportBuilder.build(
-                        sessionTitle = if (isRecording.value) "Active Holter Recording" else "Live ECG Monitoring Session",
-                        startTimestampMs = effectiveStart,
-                        durationSeconds = durSec.coerceAtLeast(1L),
-                        sampleRateHz = fs,
-                        annotations = cls.annotations,
-                        events = rhythmEvents.value,
-                        snapshots = liveSnaps,
-                        waveAnalysis = waveRes,
-                        hrvResult = hrv,
-                        hrHistory = _hrHistory.value,
-                        fullSignal = sig,
-                        stEvents = cls.stEvents,
-                        stHistory = cls.stHistory,
-                        signalQuality = cls.signalQuality,
-                        symptoms = _symptoms.value
-                    )
+                    refreshCurrentSessionAnalysis()
                 } catch (e: Exception) {
                     Log.w(TAG, "Current session analysis refresh handled safely: ${e.message}")
                 }
+            }
+        }
+    }
+
+    private suspend fun refreshCurrentSessionAnalysis() {
+        val liveSamples = PolarH10BleService.getLiveEcgSnapshot(HolterSessionRecorder.MAX_LIVE_ECG_SAMPLES)
+        if (liveSamples.size < 260) return
+
+        val fs = 130f
+        val sig = FloatArray(liveSamples.size) { liveSamples[it].filteredMv }
+        val raw = FloatArray(liveSamples.size) { liveSamples[it].microvolts / 1000f }
+        val sampleTs = LongArray(liveSamples.size) { liveSamples[it].timestampMs }
+        val startMs = sampleTs.first()
+        val endMs = sampleTs.last()
+
+        val peaks = QrsDetector.detectRPeaks(sig, fs)
+        if (peaks.size < 2) return
+
+        val cls = BeatClassifier.classify(
+            peaks = peaks,
+            signal = sig,
+            fs = fs,
+            startTimestampMs = startMs,
+            bleContactDetected = bleSkinContactStatus.value,
+            sampleTimestampsMs = sampleTs
+        )
+        val waveRes = WaveAnalyzer.analyze(sig, peaks, fs)
+        val rrArray = cls.annotations.map { it.rrIntervalMs }.toFloatArray()
+        val timesArray = cls.annotations.map { it.timestampMs }.toLongArray()
+        val ampArray = cls.annotations.map { it.rAmplitudeMv }.toFloatArray()
+        val hrv = HrvCalculator.calculate(rrArray, timesArray, ampArray)
+
+        val marks = _falsePositives.value
+        val filtered = filterFalsePositives(
+            annotations = cls.annotations,
+            events = if (PolarH10BleService.liveRhythmEvents.value.isNotEmpty()) {
+                PolarH10BleService.liveRhythmEvents.value
+            } else cls.events.filter { it.type.isArrhythmia },
+            snapshots = PolarH10BleService.liveSnapshots.value,
+            marks = marks
+        )
+        val liveSnaps = filtered.snapshots
+        val filteredEvents = filtered.events
+
+        val svebTotal = maxOf(
+            filtered.annotations.count { it.beatType == BeatType.SVEB },
+            liveSnaps.count { it.type == RhythmEventType.PAC_ISOLATED || it.type == RhythmEventType.SVEB_RUN }
+        )
+        val vebTotal = maxOf(
+            filtered.annotations.count { it.beatType == BeatType.VEB },
+            liveSnaps.count {
+                it.type == RhythmEventType.PVC_ISOLATED ||
+                    it.type == RhythmEventType.VEB_COUPLET ||
+                    it.type == RhythmEventType.VEB_TRIPLET ||
+                    it.type == RhythmEventType.NSVT ||
+                    it.type == RhythmEventType.VEB_RUN ||
+                    it.type == RhythmEventType.AIVR
+            }
+        )
+        val totalEctopies = svebTotal + vebTotal
+        val effectiveStart = if (isRecording.value && PolarH10BleService.recordingStartTimestampMs.value > 0L) {
+            PolarH10BleService.recordingStartTimestampMs.value
+        } else if (PolarH10BleService.liveStreamStartMs.value > 0L) {
+            PolarH10BleService.liveStreamStartMs.value
+        } else startMs
+
+        val spanSec = ((endMs - effectiveStart) / 1000L).coerceAtLeast(1L)
+        val durSec = if (isRecording.value) {
+            recordingDurationSeconds.value.coerceAtLeast(spanSec)
+        } else {
+            spanSec
+        }
+
+        fullSignalRaw.value = raw
+        fullSignalCorrected.value = sig
+        beatAnnotations.value = filtered.annotations
+        rhythmEvents.value = filteredEvents
+        _capturedArrhythmias.value = liveSnaps
+        _stHistory.value = cls.stHistory
+        _stEvents.value = cls.stEvents
+        _signalQuality.value = cls.signalQuality
+        _waveAnalysis.value = waveRes
+        _hrvResult.value = hrv
+
+        _svebCount.value = svebTotal
+        _vebCount.value = vebTotal
+        _totalExtrasystoles.value = totalEctopies
+        _extrapolationPerDay.value = if (durSec >= 60L) {
+            ((totalEctopies.toDouble() / durSec) * 86400.0).toInt()
+        } else 0
+
+        val accSnap = PolarH10BleService.getLiveAccSnapshot(HolterSessionRecorder.MAX_LIVE_ACC_SAMPLES)
+        if (accSnap.isNotEmpty()) {
+            val accMag = FloatArray(accSnap.size) { accSnap[it].magnitudeG }
+            val accTs = LongArray(accSnap.size) { accSnap[it].timestampMs }
+            _activityData.value = ActivityProcessor.process(accMag, accTs, svebTotal, vebTotal)
+        }
+
+        _sessionTimestamp.value = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(effectiveStart))
+        _sessionDurationText.value = formatHms(durSec)
+        _holterReport.value = HolterReportBuilder.build(
+            sessionTitle = if (isRecording.value) "Active Holter Recording" else "Live ECG Monitoring Session",
+            startTimestampMs = effectiveStart,
+            durationSeconds = durSec.coerceAtLeast(1L),
+            sampleRateHz = fs,
+            annotations = filtered.annotations,
+            events = filteredEvents,
+            snapshots = liveSnaps,
+            waveAnalysis = waveRes,
+            hrvResult = hrv,
+            hrHistory = _hrHistory.value,
+            fullSignal = sig,
+            stEvents = cls.stEvents,
+            stHistory = cls.stHistory,
+            signalQuality = cls.signalQuality,
+            symptoms = _symptoms.value
+        )
+    }
+
+    private data class FilteredAnalysis(
+        val annotations: List<BeatAnnotation>,
+        val events: List<RhythmEvent>,
+        val snapshots: List<ArrhythmiaSnapshot>
+    )
+
+    private fun filterFalsePositives(
+        annotations: List<BeatAnnotation>,
+        events: List<RhythmEvent>,
+        snapshots: List<ArrhythmiaSnapshot>,
+        marks: List<FalsePositiveMarkEntity>
+    ): FilteredAnalysis {
+        if (marks.isEmpty()) return FilteredAnalysis(annotations, events, snapshots)
+        return FilteredAnalysis(
+            annotations = annotations.map { ann ->
+                if (FalsePositiveMatcher.matchesBeat(ann, marks)) ann.copy(beatType = BeatType.NORMAL) else ann
+            },
+            events = events.filterNot { FalsePositiveMatcher.matchesEvent(it, marks) },
+            snapshots = snapshots.filterNot { FalsePositiveMatcher.matchesSnapshot(it, marks) }
+        )
+    }
+
+    private fun currentFalsePositiveSessionId(): String =
+        if (analysisSourceMode.value == AnalysisSourceMode.SAVED_RECORDING) {
+            loadedSavedSession?.sessionId ?: "live_unrecorded"
+        } else {
+            PolarH10BleService.activeSessionId.value ?: "live_unrecorded"
+        }
+
+    /** Permanently removes a false-positive arrhythmia result from lists, counts, and reports. */
+    fun markSnapshotAsFalsePositive(snapshot: ArrhythmiaSnapshot) {
+        val sid = currentFalsePositiveSessionId()
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            val mark = FalsePositiveMatcher.fromSnapshot(sid, snapshot)
+            val existing = db.falsePositiveMarkDao().getForSession(sid)
+            if (FalsePositiveMatcher.isDuplicate(existing, mark)) return@launch
+            db.falsePositiveMarkDao().insert(mark)
+            _falsePositives.value = existing + mark
+            reloadAfterFalsePositiveChange()
+        }
+    }
+
+    /** Restores a previously removed false-positive result. */
+    fun restoreFalsePositiveMark(mark: FalsePositiveMarkEntity) {
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            db.falsePositiveMarkDao().deleteById(mark.id)
+            _falsePositives.value = _falsePositives.value.filterNot { it.id == mark.id }
+            reloadAfterFalsePositiveChange()
+        }
+    }
+
+    fun clearAllFalsePositiveMarks() {
+        val sid = currentFalsePositiveSessionId()
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            db.falsePositiveMarkDao().deleteForSession(sid)
+            _falsePositives.value = emptyList()
+            reloadAfterFalsePositiveChange()
+        }
+    }
+
+    private fun reloadAfterFalsePositiveChange() {
+        if (analysisSourceMode.value == AnalysisSourceMode.SAVED_RECORDING) {
+            loadedSavedSession?.let { loadSavedSession(it, preserveCenterTime = true) }
+        } else {
+            viewModelScope.launch(Dispatchers.Default + vmExceptionHandler) {
+                refreshCurrentSessionAnalysis()
+                val center = _detailViewState.value.centerTimeMs
+                updateVisibleWindow(center, if (_detailViewState.value.isSixRowMode) 60f else _detailViewState.value.windowDurationSeconds)
             }
         }
     }
@@ -530,8 +622,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSession(sessionId: String) {
         viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
             ecgRepository.deleteSession(sessionId)
+            db.falsePositiveMarkDao().deleteForSession(sessionId)
             if (loadedSavedSession?.sessionId == sessionId) {
                 loadedSavedSession = null
+                _falsePositives.value = emptyList()
             }
         }
     }
@@ -541,7 +635,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (mode == AnalysisSourceMode.CURRENT_SESSION) {
             loadedSavedSession = null
             viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
-                loadSymptomsForSession(PolarH10BleService.activeSessionId.value ?: "live_unrecorded")
+                val sid = PolarH10BleService.activeSessionId.value ?: "live_unrecorded"
+                loadSymptomsForSession(sid)
+                _falsePositives.value = db.falsePositiveMarkDao().getForSession(sid)
             }
             analyzeFromBeginning(navigateToStrip = false)
         }
@@ -550,7 +646,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Loads a saved session (chunked v3 or legacy v2) using bounded <= 60 s windows from Room.
      */
-    fun loadSavedSession(session: RecordingSessionEntity, targetTab: AppTab? = null) {
+    fun loadSavedSession(
+        session: RecordingSessionEntity,
+        targetTab: AppTab? = null,
+        preserveCenterTime: Boolean = false
+    ) {
         loadedSavedSession = session
         analysisSourceMode.value = AnalysisSourceMode.SAVED_RECORDING
         _sessionTimestamp.value = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(session.startTimestampMs))
@@ -562,6 +662,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val startMs = bounds?.first ?: session.startTimestampMs
             val endMs = bounds?.second ?: (session.startTimestampMs + (session.durationSeconds * 1000L).coerceAtLeast(1000L))
             val fs = session.sampleRateHz.coerceAtLeast(1f)
+            val marks = db.falsePositiveMarkDao().getForSession(session.sessionId)
+            _falsePositives.value = marks
+
+            // Only query the bounded windows around user-confirmed false positives.
+            val excludedBeats = HashSet<Long>()
+            val excludedLogs = HashSet<Long>()
+            if (marks.isNotEmpty()) {
+                val ranges = mutableListOf<Pair<Long, Long>>()
+                for (mark in marks) {
+                    val tol = FalsePositiveMatcher.toleranceFor(mark.eventType)
+                    val from = mark.timestampMs - tol
+                    val to = maxOf(mark.endTimestampMs, mark.timestampMs) + tol
+                    val existing = ranges.indexOfFirst { from <= it.second && to >= it.first }
+                    if (existing >= 0) {
+                        ranges[existing] = minOf(ranges[existing].first, from) to maxOf(ranges[existing].second, to)
+                    } else {
+                        ranges.add(from to to)
+                    }
+                }
+                for ((from, to) in ranges) {
+                    ecgRepository.getBeatsInRange(session.sessionId, from, to)
+                        .filter { FalsePositiveMatcher.matchesBeatRecord(it.beatType, it.timestampMs, marks) }
+                        .forEach { excludedBeats.add(it.id) }
+                    ecgRepository.getDetectionLogsRange(session.sessionId, from, to)
+                        .filter { FalsePositiveMatcher.matchesLog(it.eventType, it.timestampMs, marks) }
+                        .forEach { excludedLogs.add(it.id) }
+                }
+            }
 
             // Read ONLY up to 60 s for preview analysis (keeps memory strictly bounded even on 48 h recordings!)
             val previewSamples = ecgRepository.getLatestEcgSamples(session.sessionId, HolterSessionRecorder.MAX_LIVE_ECG_SAMPLES)
@@ -576,7 +704,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             // Paged logs (bounded page) + FULL-SESSION SQL aggregates (covers hour 0..N, not just last 60 min)
             val logs = ecgRepository.getDetectionLogsPage(session.sessionId, limit = 500, offset = 0)
-            val logEvents = logs.mapNotNull { log ->
+            val logEvents = logs.filterNot { it.id in excludedLogs }.mapNotNull { log ->
                 val type = RhythmEventType.entries.firstOrNull { it.name == log.eventType } ?: return@mapNotNull null
                 RhythmEvent(
                     id = "log_${log.id}",
@@ -607,20 +735,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val maxHrBeat = ecgRepository.getMaxHrBeat(session.sessionId)
             val longestRrMs = ecgRepository.getLongestRrMs(session.sessionId)
 
-            val hourlyStats = if (totalCleanBeats > 0 || eventCounts.isNotEmpty()) {
-                val bucketMs = when {
-                    recordedSec >= 7200L -> 3600_000L
-                    recordedSec >= 1200L -> 600_000L
-                    recordedSec >= 120L -> 60_000L
-                    else -> (endMs - startMs).coerceAtLeast(1000L)
+            val bucketMs = when {
+                recordedSec >= 7200L -> 3600_000L
+                recordedSec >= 1200L -> 600_000L
+                recordedSec >= 120L -> 60_000L
+                else -> (endMs - startMs).coerceAtLeast(1000L)
+            }
+            val excludedCounts = if (marks.isEmpty()) {
+                FalsePositiveMatcher.ExcludedCounts()
+            } else {
+                val allBeats = ArrayList<BeatRecordEntity>()
+                val allLogs = ArrayList<DetectionLogEntity>()
+                val ranges = mutableListOf<Pair<Long, Long>>()
+                for (mark in marks) {
+                    val tol = FalsePositiveMatcher.toleranceFor(mark.eventType)
+                    val from = mark.timestampMs - tol
+                    val to = maxOf(mark.endTimestampMs, mark.timestampMs) + tol
+                    val existing = ranges.indexOfFirst { from <= it.second && to >= it.first }
+                    if (existing >= 0) {
+                        ranges[existing] = minOf(ranges[existing].first, from) to maxOf(ranges[existing].second, to)
+                    } else {
+                        ranges.add(from to to)
+                    }
                 }
+                for ((from, to) in ranges) {
+                    allBeats.addAll(ecgRepository.getBeatsInRange(session.sessionId, from, to))
+                    allLogs.addAll(ecgRepository.getDetectionLogsRange(session.sessionId, from, to))
+                }
+                FalsePositiveMatcher.computeExcludedCounts(
+                    beats = allBeats.filter { it.id in excludedBeats }.distinctBy { it.id },
+                    logs = allLogs.filter { it.id in excludedLogs }.distinctBy { it.id },
+                    startMs = startMs,
+                    bucketMs = bucketMs
+                )
+            }
+
+            val hourlyStats = if (totalCleanBeats > 0 || eventCounts.isNotEmpty()) {
                 val beatBuckets = ecgRepository.getHourlyBeatBuckets(session.sessionId, startMs, bucketMs)
                     .associateBy { it.bucketIndex }
                 val eventBuckets = ecgRepository.getHourlyEventBuckets(session.sessionId, startMs, bucketMs)
                     .associateBy { it.bucketIndex }
                 val allKeys = (beatBuckets.keys + eventBuckets.keys).sorted()
                 val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-                allKeys.map { bIdx ->
+                val stats = allKeys.map { bIdx ->
                     val bb = beatBuckets[bIdx]
                     val eb = eventBuckets[bIdx]
                     val bStart = startMs + bIdx * bucketMs
@@ -639,10 +796,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         pauseCount = eb?.pauseCount ?: 0
                     )
                 }
+                if (marks.isEmpty()) stats else FalsePositiveMatcher.adjustHourlyStats(stats, excludedCounts, startMs, bucketMs)
             } else emptyList()
 
             val fullSessionMetrics = if (totalCleanBeats > 0 || eventCounts.isNotEmpty()) {
-                HolterReportBuilder.FullSessionReportMetrics(
+                val metrics = HolterReportBuilder.FullSessionReportMetrics(
                     totalBeats = if (totalCleanBeats > 0) totalCleanBeats else session.totalBeats,
                     pvcTotal = beatCounts[BeatType.VEB.name] ?: session.vebCount,
                     pacTotal = beatCounts[BeatType.SVEB.name] ?: session.svebCount,
@@ -668,6 +826,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     stDepressionEpisodes = eventCounts[RhythmEventType.ST_DEPRESSION.name] ?: 0,
                     hourlyStats = hourlyStats
                 )
+                if (marks.isEmpty()) metrics else FalsePositiveMatcher.adjustFullSessionMetrics(metrics, excludedCounts)
             } else null
 
             // Downsampled ST history across full session from paged normal beats (bounded <= 2000 pts)
@@ -723,9 +882,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     windowDurationSeconds = 6.0f,
                     sampleTimestampsMs = previewTs
                 )
-                beatAnnotations.value = cls.annotations
-                rhythmEvents.value = if (logEvents.isNotEmpty()) logEvents else cls.events
-                _capturedArrhythmias.value = snapshots
+                val previewFiltered = filterFalsePositives(
+                    annotations = cls.annotations,
+                    events = if (logEvents.isNotEmpty()) logEvents else cls.events,
+                    snapshots = snapshots,
+                    marks = marks
+                )
+                beatAnnotations.value = previewFiltered.annotations
+                rhythmEvents.value = previewFiltered.events
+                _capturedArrhythmias.value = previewFiltered.snapshots
                 _stHistory.value = if (sampledStPoints.isNotEmpty()) sampledStPoints else cls.stHistory
                 _stEvents.value = cls.stEvents
                 _signalQuality.value = cls.signalQuality
@@ -763,9 +928,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     startTimestampMs = startMs,
                     durationSeconds = recordedSec.coerceAtLeast(1L),
                     sampleRateHz = fs,
-                    annotations = cls.annotations,
+                    annotations = previewFiltered.annotations,
                     events = rhythmEvents.value,
-                    snapshots = snapshots,
+                    snapshots = previewFiltered.snapshots,
                     waveAnalysis = waveRes,
                     hrvResult = hrv,
                     hrHistory = hrPoints,
@@ -811,14 +976,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
+            val center = if (preserveCenterTime) _detailViewState.value.centerTimeMs else startMs
             _detailViewState.value = _detailViewState.value.copy(
                 sessionStartTimeMs = startMs,
                 sessionEndTimeMs = endMs,
-                centerTimeMs = startMs,
+                centerTimeMs = center,
                 currentEventDescription = "${session.title} (${session.status})"
             )
             val dur = if (_detailViewState.value.isSixRowMode) 60f else _detailViewState.value.windowDurationSeconds
-            updateVisibleWindow(startMs, dur)
+            updateVisibleWindow(center, dur)
         }
     }
 
@@ -942,8 +1108,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isTrigeminy = b.isTrigeminy
                         )
                     }
-                    windowAnnotations.value = if (dbBeats.isNotEmpty()) {
-                        dbBeats
+                    val marks = _falsePositives.value
+                    val filteredDbBeats = if (marks.isEmpty()) dbBeats else dbBeats.map { ann ->
+                        if (FalsePositiveMatcher.matchesBeat(ann, marks)) ann.copy(beatType = BeatType.NORMAL) else ann
+                    }
+                    windowAnnotations.value = if (filteredDbBeats.isNotEmpty()) {
+                        filteredDbBeats
                     } else {
                         beatAnnotations.value.filter { it.timestampMs in startMs..endMs }
                     }
@@ -1303,7 +1473,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 bleContactDetected = bleSkinContactStatus.value,
                 sampleTimestampsMs = sampleTs
             )
-            val snaps = PolarH10BleService.liveSnapshots.value.ifEmpty {
+            val rawSnaps = PolarH10BleService.liveSnapshots.value.ifEmpty {
                 BeatClassifier.extractLeadSnapshots(
                     events = cls.events,
                     annotations = cls.annotations,
@@ -1314,16 +1484,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sampleTimestampsMs = sampleTs
                 )
             }
+            val marks = _falsePositives.value
+            val filtered = filterFalsePositives(cls.annotations, cls.events, rawSnaps, marks)
 
-            beatAnnotations.value = cls.annotations
-            rhythmEvents.value = cls.events
-            _capturedArrhythmias.value = snaps
+            beatAnnotations.value = filtered.annotations
+            rhythmEvents.value = filtered.events
+            _capturedArrhythmias.value = filtered.snapshots
             _stHistory.value = cls.stHistory
             _stEvents.value = cls.stEvents
             _signalQuality.value = cls.signalQuality
-            _svebCount.value = cls.svebCount
-            _vebCount.value = cls.vebCount
-            val totalEctopies = cls.svebCount + cls.vebCount
+            val svebTotal = filtered.annotations.count { it.beatType == BeatType.SVEB }
+            val vebTotal = filtered.annotations.count { it.beatType == BeatType.VEB }
+            _svebCount.value = svebTotal
+            _vebCount.value = vebTotal
+            val totalEctopies = svebTotal + vebTotal
             _totalExtrasystoles.value = totalEctopies
 
             val durationSec = ((endTime - startTime) / 1000L).coerceAtLeast(1L)
@@ -1347,8 +1521,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _activityData.value = ActivityProcessor.process(
                     FloatArray(accSnap.size) { accSnap[it].magnitudeG },
                     LongArray(accSnap.size) { accSnap[it].timestampMs },
-                    cls.svebCount,
-                    cls.vebCount
+                    svebTotal,
+                    vebTotal
                 )
             }
 
@@ -1357,9 +1531,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 startTimestampMs = startTime,
                 durationSeconds = durationSec,
                 sampleRateHz = fs,
-                annotations = cls.annotations,
-                events = cls.events,
-                snapshots = snaps,
+                annotations = filtered.annotations,
+                events = filtered.events,
+                snapshots = filtered.snapshots,
                 waveAnalysis = waveRes,
                 hrvResult = hrv,
                 hrHistory = _hrHistory.value,
@@ -1414,7 +1588,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 recordingDurationSeconds.value > 0L -> recordingDurationSeconds.value
                 else -> 0L
             }
-            val snaps = if (_capturedArrhythmias.value.isNotEmpty()) _capturedArrhythmias.value else PolarH10BleService.liveSnapshots.value
+            val snaps = if (_capturedArrhythmias.value.isNotEmpty()) {
+                _capturedArrhythmias.value
+            } else {
+                PolarH10BleService.liveSnapshots.value.filterNot {
+                    FalsePositiveMatcher.matchesSnapshot(it, _falsePositives.value)
+                }
+            }
 
             _holterReport.value = HolterReportBuilder.build(
                 sessionTitle = "Polar H10 Holter Session",
@@ -1476,7 +1656,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         sampleRateHz = fs,
                         annotations = beatAnnotations.value,
                         events = rhythmEvents.value,
-                        snapshots = if (_capturedArrhythmias.value.isNotEmpty()) _capturedArrhythmias.value else PolarH10BleService.liveSnapshots.value,
+                        snapshots = if (_capturedArrhythmias.value.isNotEmpty()) {
+                            _capturedArrhythmias.value
+                        } else {
+                            PolarH10BleService.liveSnapshots.value.filterNot {
+                                FalsePositiveMatcher.matchesSnapshot(it, _falsePositives.value)
+                            }
+                        },
                         waveAnalysis = _waveAnalysis.value,
                         hrvResult = _hrvResult.value,
                         hrHistory = _hrHistory.value,

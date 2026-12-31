@@ -48,11 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.RecordingSessionEntity
 import com.example.data.RecordingSessionStatus
-import com.example.ui.theme.ClinicalBg
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
@@ -85,14 +81,14 @@ fun SavedSessionsView(
                     text = "Delete Recording?",
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
             },
             text = {
                 Text(
                     text = "Are you sure you want to delete session '${target.title}'? All stored ECG data points and arrhythmia logs for this session will be permanently deleted.",
                     fontSize = 13.sp,
-                    color = ClinicalTextSecondary
+                    color = clinicalColors().textSecondary
                 )
             },
             confirmButton = {
@@ -121,7 +117,7 @@ fun SavedSessionsView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ClinicalBg)
+            .background(clinicalColors().bg)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -134,7 +130,7 @@ fun SavedSessionsView(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back to Analysis",
-                        tint = ClinicalTextPrimary
+                        tint = clinicalColors().textPrimary
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -151,14 +147,14 @@ fun SavedSessionsView(
                 text = "Recorded Holter Sessions",
                 fontWeight = FontWeight.Bold,
                 fontSize = 20.sp,
-                color = ClinicalTextPrimary
+                color = clinicalColors().textPrimary
             )
         }
 
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface)
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface)
         ) {
             Row(
                 modifier = Modifier
@@ -172,13 +168,13 @@ fun SavedSessionsView(
                         text = "Folder Export: Holter/<YYYY-MM-DD>/",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                     Text(
                         text = lastExportFolder?.let { "Last saved: $it" }
                             ?: "Saves ECG_, ACC_, and HR_ CSV files sorted by timestamp.",
                         fontSize = 11.sp,
-                        color = ClinicalTextSecondary
+                        color = clinicalColors().textSecondary
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
@@ -208,7 +204,7 @@ fun SavedSessionsView(
                 Text(
                     text = "No saved recordings yet. Record a session and tap 'Save' to review it later.",
                     fontSize = 14.sp,
-                    color = ClinicalTextSecondary,
+                    color = clinicalColors().textSecondary,
                     textAlign = TextAlign.Center
                 )
             }
@@ -250,7 +246,7 @@ private fun SessionRowItem(
             .fillMaxWidth()
             .clickable { onClick() },
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+        colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Row(
@@ -274,7 +270,7 @@ private fun SessionRowItem(
                         text = session.title,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary,
+                        color = clinicalColors().textPrimary,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Text(
@@ -293,7 +289,7 @@ private fun SessionRowItem(
                 Text(
                     text = "$dateStr · Duration: $durStr",
                     fontSize = 13.sp,
-                    color = ClinicalTextSecondary
+                    color = clinicalColors().textSecondary
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(

@@ -41,12 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.PhysicalActivityData
-import com.example.ui.theme.ClinicalBg
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalBlue
 import com.example.ui.theme.MedicalRed
 import java.text.SimpleDateFormat
@@ -74,7 +69,7 @@ fun ActivityView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ClinicalBg)
+            .background(clinicalColors().bg)
             .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -89,7 +84,7 @@ fun ActivityView(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back to Analysis Overview",
-                        tint = ClinicalTextPrimary
+                        tint = clinicalColors().textPrimary
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -98,14 +93,14 @@ fun ActivityView(
                 text = "Physical Activity Tracking",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = ClinicalTextPrimary
+                color = clinicalColors().textPrimary
             )
         }
         // Physical Activity Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
@@ -125,7 +120,7 @@ fun ActivityView(
                         text = "Physical activity",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                 }
 
@@ -142,13 +137,13 @@ fun ActivityView(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFE65100)))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "Velocity (km/h)", fontSize = 10.sp, color = ClinicalTextSecondary)
+                        Text(text = "Velocity (km/h)", fontSize = 10.sp, color = clinicalColors().textSecondary)
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF1E88E5)))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "Cadence (/min)", fontSize = 10.sp, color = ClinicalTextSecondary)
+                        Text(text = "Cadence (/min)", fontSize = 10.sp, color = clinicalColors().textSecondary)
                     }
                 }
 
@@ -158,7 +153,7 @@ fun ActivityView(
                         .fillMaxWidth()
                         .height(200.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFFFAFAFA))
+                        .background(clinicalColors().cardBg)
                         .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(8.dp))
                 ) {
                     ActivityChartCanvas(
@@ -171,7 +166,7 @@ fun ActivityView(
                     text = "Time",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = ClinicalTextSecondary,
+                    color = clinicalColors().textSecondary,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 )
             }
@@ -181,7 +176,7 @@ fun ActivityView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
@@ -201,14 +196,14 @@ fun ActivityView(
                         text = "Heart zones",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                 }
 
                 Text(
                     text = "Distribution of extrasystoles by zone:",
                     fontSize = 12.sp,
-                    color = ClinicalTextSecondary
+                    color = clinicalColors().textSecondary
                 )
 
                 val hasRealZones = hasRealAccelData &&
@@ -232,7 +227,7 @@ fun ActivityView(
                     Text(
                         text = "N/A — Polar H10 accelerometer motion & zone telemetry not active.",
                         fontSize = 11.sp,
-                        color = ClinicalTextSecondary
+                        color = clinicalColors().textSecondary
                     )
                 }
             }
@@ -246,7 +241,7 @@ private fun ActivityMetricRow(label: String, value: String) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFFE5E9EE))
+            .background(clinicalColors().subtleBg)
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         Row(
@@ -258,13 +253,13 @@ private fun ActivityMetricRow(label: String, value: String) {
                 text = label,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = ClinicalTextPrimary
+                color = clinicalColors().textPrimary
             )
             Text(
                 text = value,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                color = ClinicalTextPrimary
+                color = clinicalColors().textPrimary
             )
         }
     }
@@ -281,7 +276,7 @@ private fun ZoneDistributionBar(
             text = zoneName,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = ClinicalTextPrimary
+            color = clinicalColors().textPrimary
         )
 
         val bWeight = blueValue.toFloat().coerceAtLeast(0.01f)

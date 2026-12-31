@@ -56,15 +56,9 @@ import com.example.ui.components.HeartRateTrendChart
 import com.example.ui.components.StSegmentChart
 import com.example.ui.components.SymptomEditorDialog
 import com.example.ui.components.SymptomRowCard
-import com.example.ui.theme.ClinicalBg
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalBlue
 import com.example.ui.theme.MedicalGreen
-import com.example.ui.theme.MedicalNavy
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
@@ -81,6 +75,7 @@ fun HolterReportView(
     onExportSnapshotPdf: (ArrhythmiaSnapshot) -> Unit,
     onSaveSnapshotPdf: (ArrhythmiaSnapshot) -> Unit,
     onInspectFullStrip: (ArrhythmiaSnapshot) -> Unit,
+    onRemoveFalsePositive: (ArrhythmiaSnapshot) -> Unit = {},
     onViewAllSnapshots: () -> Unit,
     onBack: () -> Unit,
     symptoms: List<SymptomEntry> = report?.symptoms ?: emptyList(),
@@ -135,7 +130,7 @@ fun HolterReportView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ClinicalBg)
+            .background(clinicalColors().bg)
             .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -156,7 +151,7 @@ fun HolterReportView(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back to Analysis",
-                        tint = ClinicalTextPrimary
+                        tint = clinicalColors().textPrimary
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -165,12 +160,12 @@ fun HolterReportView(
                         text = "Holter Report",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                     Text(
                         text = report?.sessionTitle ?: "Automated Summary — Not clinician-reviewed",
                         fontSize = 12.sp,
-                        color = ClinicalTextSecondary
+                        color = clinicalColors().textSecondary
                     )
                 }
             }
@@ -209,7 +204,7 @@ fun HolterReportView(
             Text(
                 text = "Automated single-lead report. Intervals are estimates and ST values are trend only. Review with a qualified clinician before making medical decisions.",
                 fontSize = 11.sp,
-                color = ClinicalTextPrimary,
+                color = clinicalColors().textPrimary,
                 lineHeight = 15.sp
             )
         }
@@ -235,7 +230,7 @@ fun HolterReportView(
 
             OutlinedButton(
                 onClick = onSaveFullHolterPdf,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalNavy),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = clinicalColors().strongText),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -252,8 +247,8 @@ fun HolterReportView(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-                border = BorderStroke(1.dp, ClinicalBorder)
+                colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
+                border = BorderStroke(1.dp, clinicalColors().border)
             ) {
                 Column(
                     modifier = Modifier.padding(24.dp),
@@ -270,12 +265,12 @@ fun HolterReportView(
                         text = "Awaiting Analyzed ECG Cycles",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                     Text(
                         text = "Connect Polar H10 for Live ECG, finish a recording, or load a saved recording to populate the clinical Holter summary, hourly tabulation, and calibrated lead strips.",
                         fontSize = 13.sp,
-                        color = ClinicalTextSecondary,
+                        color = clinicalColors().textSecondary,
                         textAlign = TextAlign.Center,
                         lineHeight = 18.sp
                     )
@@ -314,8 +309,8 @@ fun HolterReportView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-            border = BorderStroke(1.dp, ClinicalBorder)
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
+            border = BorderStroke(1.dp, clinicalColors().border)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -325,9 +320,9 @@ fun HolterReportView(
                     text = "Executive Summary",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MedicalNavy
+                    color = clinicalColors().strongText
                 )
-                HorizontalDivider(color = ClinicalBorder)
+                HorizontalDivider(color = clinicalColors().border)
                 ReportKvRow("Start Time", if (report.startTimestampMs > 0L) dateFmt.format(Date(report.startTimestampMs)) else "N/A")
                 ReportKvRow("End Time", if (report.endTimestampMs > 0L) dateFmt.format(Date(report.endTimestampMs)) else "N/A")
                 ReportKvRow("Recorded Time", if (recSec > 0L) fmtHms(recSec) else "-")
@@ -348,7 +343,7 @@ fun HolterReportView(
                         "Data unavailable"
                     },
                     when {
-                        report.totalBeats == 0 && report.cleanSignalPercent == 0f -> ClinicalTextSecondary
+                        report.totalBeats == 0 && report.cleanSignalPercent == 0f -> clinicalColors().textSecondary
                         report.leadOffEpisodes > 0 -> MedicalOrange
                         else -> MedicalGreen
                     }
@@ -360,8 +355,8 @@ fun HolterReportView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-            border = BorderStroke(1.dp, ClinicalBorder)
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
+            border = BorderStroke(1.dp, clinicalColors().border)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -371,7 +366,7 @@ fun HolterReportView(
                     text = "Heart Rate Profile",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MedicalNavy
+                    color = clinicalColors().strongText
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -399,7 +394,7 @@ fun HolterReportView(
                         Modifier.weight(1f)
                     )
                 }
-                ReportKvRow("Sinus Pauses (>= 2.5s)", "${report.pauseCount}", if (report.pauseCount > 0) MedicalRed else ClinicalTextPrimary)
+                ReportKvRow("Sinus Pauses (>= 2.5s)", "${report.pauseCount}", if (report.pauseCount > 0) MedicalRed else clinicalColors().textPrimary)
                 ReportKvRow("Longest RR / Pause", if (report.longestPauseMs > 0f) String.format(Locale.US, "%.2f s", report.longestPauseMs / 1000f) else "-")
                 ReportKvRow("Severe Bradycardia (<=40 bpm)", "${report.bradycardiaEpisodes} episode(s)")
             }
@@ -408,8 +403,8 @@ fun HolterReportView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-            border = BorderStroke(1.dp, ClinicalBorder)
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
+            border = BorderStroke(1.dp, clinicalColors().border)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -419,17 +414,17 @@ fun HolterReportView(
                     text = "Ventricular Ectopy (PVC / VEB) & Supraventricular (PAC / SVT)",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MedicalNavy
+                    color = clinicalColors().strongText
                 )
-                HorizontalDivider(color = ClinicalBorder)
+                HorizontalDivider(color = clinicalColors().border)
                 ReportKvRow("Total PVCs (VEB)", String.format(Locale.US, "%d (%.2f%%)", report.pvcTotal, report.pvcBurdenPercent), if (report.pvcTotal > 0) MedicalRed else MedicalGreen)
-                ReportKvRow("PVC Couplets / Triplets", "${report.pvcCouplets} / ${report.pvcTriplets}", if (report.pvcCouplets + report.pvcTriplets > 0) MedicalRed else ClinicalTextPrimary)
-                ReportKvRow("NSVT (<30s) / Sustained VT (>=30s)", "${report.nsvtEpisodes} / ${report.vtRuns}", if (report.nsvtEpisodes + report.vtRuns > 0) MedicalRed else ClinicalTextPrimary)
+                ReportKvRow("PVC Couplets / Triplets", "${report.pvcCouplets} / ${report.pvcTriplets}", if (report.pvcCouplets + report.pvcTriplets > 0) MedicalRed else clinicalColors().textPrimary)
+                ReportKvRow("NSVT (<30s) / Sustained VT (>=30s)", "${report.nsvtEpisodes} / ${report.vtRuns}", if (report.nsvtEpisodes + report.vtRuns > 0) MedicalRed else clinicalColors().textPrimary)
                 ReportKvRow("Bigeminy / Trigeminy", "${report.bigeminyEpisodes} / ${report.trigeminyEpisodes} episode(s)")
-                HorizontalDivider(color = ClinicalBorder.copy(alpha = 0.6f))
+                HorizontalDivider(color = clinicalColors().border.copy(alpha = 0.6f))
                 ReportKvRow("Total PACs (SVEB)", String.format(Locale.US, "%d (%.2f%%)", report.pacTotal, report.pacBurdenPercent), if (report.pacTotal > 0) MedicalOrange else MedicalGreen)
                 ReportKvRow("Atrial Runs / AFib Suspect", "${report.atrialRuns} / ${report.afibEpisodes}")
-                ReportKvRow("NS-SVT (<30s) / Sustained SVT (>=30s)", "${report.nsSvtEpisodes} / ${report.svtEpisodes}", if (report.nsSvtEpisodes + report.svtEpisodes > 0) MedicalRed else ClinicalTextPrimary)
+                ReportKvRow("NS-SVT (<30s) / Sustained SVT (>=30s)", "${report.nsSvtEpisodes} / ${report.svtEpisodes}", if (report.nsSvtEpisodes + report.svtEpisodes > 0) MedicalRed else clinicalColors().textPrimary)
                 if (report.nsSvtEpisodes + report.svtEpisodes > 0) {
                     ReportKvRow("Fastest / Longest SVT", String.format(Locale.US, "%d bpm • %.1f s", report.svtFastestBpm, report.svtLongestSec), MedicalRed)
                 }
@@ -443,8 +438,8 @@ fun HolterReportView(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-                border = BorderStroke(1.dp, ClinicalBorder)
+                colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
+                border = BorderStroke(1.dp, clinicalColors().border)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -454,9 +449,9 @@ fun HolterReportView(
                         text = "Interval Estimates, ST Trend & HRV Metrics",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MedicalNavy
+                        color = clinicalColors().strongText
                     )
-                    HorizontalDivider(color = ClinicalBorder)
+                    HorizontalDivider(color = clinicalColors().border)
                     if (wRes != null && wRes.qrsDurationMs > 0f) {
                         ReportKvRow("QRS / PR Interval (est.)", String.format(Locale.US, "~%.0f ms / ~%.0f ms", wRes.qrsDurationMs, wRes.prIntervalMs))
                         ReportKvRow(
@@ -504,8 +499,8 @@ fun HolterReportView(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-                border = BorderStroke(1.dp, ClinicalBorder)
+                colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
+                border = BorderStroke(1.dp, clinicalColors().border)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -515,13 +510,13 @@ fun HolterReportView(
                         text = "Interval / Hourly Breakdown",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MedicalNavy
+                        color = clinicalColors().strongText
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(6.dp))
-                            .background(MedicalNavy)
+                            .background(clinicalColors().strongSurface)
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
                         TableCell("Time", Color.White, 1.3f, bold = true)
@@ -535,15 +530,15 @@ fun HolterReportView(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(if (idx % 2 == 1) ClinicalCardBg else Color.Transparent)
+                                .background(if (idx % 2 == 1) clinicalColors().cardBg else Color.Transparent)
                                 .padding(horizontal = 8.dp, vertical = 6.dp)
                         ) {
-                            TableCell(row.intervalLabel, ClinicalTextPrimary, 1.3f)
-                            TableCell("${row.totalBeats}", ClinicalTextPrimary, 0.8f)
+                            TableCell(row.intervalLabel, clinicalColors().textPrimary, 1.3f)
+                            TableCell("${row.totalBeats}", clinicalColors().textPrimary, 0.8f)
                             TableCell(if (row.meanHr > 0) "${row.meanHr}" else "-", MedicalTeal, 0.7f)
-                            TableCell("${row.pvcCount}", if (row.pvcCount > 0) MedicalRed else ClinicalTextSecondary, 0.65f, bold = row.pvcCount > 0)
-                            TableCell("${row.pacCount}", if (row.pacCount > 0) MedicalOrange else ClinicalTextSecondary, 0.65f, bold = row.pacCount > 0)
-                            TableCell("${row.svtCount}", if (row.svtCount > 0) MedicalRed else ClinicalTextSecondary, 0.6f, bold = row.svtCount > 0)
+                            TableCell("${row.pvcCount}", if (row.pvcCount > 0) MedicalRed else clinicalColors().textSecondary, 0.65f, bold = row.pvcCount > 0)
+                            TableCell("${row.pacCount}", if (row.pacCount > 0) MedicalOrange else clinicalColors().textSecondary, 0.65f, bold = row.pacCount > 0)
+                            TableCell("${row.svtCount}", if (row.svtCount > 0) MedicalRed else clinicalColors().textSecondary, 0.6f, bold = row.svtCount > 0)
                         }
                     }
                 }
@@ -554,8 +549,8 @@ fun HolterReportView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-            border = BorderStroke(1.dp, ClinicalBorder)
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
+            border = BorderStroke(1.dp, clinicalColors().border)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -565,14 +560,14 @@ fun HolterReportView(
                     text = "Clinical Electrophysiology Findings",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MedicalNavy
+                    color = clinicalColors().strongText
                 )
-                HorizontalDivider(color = ClinicalBorder)
+                HorizontalDivider(color = clinicalColors().border)
                 report.clinicalFindings.forEach { finding ->
                     Text(
                         text = "• $finding",
                         fontSize = 12.sp,
-                        color = ClinicalTextPrimary,
+                        color = clinicalColors().textPrimary,
                         lineHeight = 18.sp
                     )
                 }
@@ -598,7 +593,7 @@ fun HolterReportView(
                 text = "Key ECG Lead Strip Snapshots (${report.keySnapshots.size})",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
-                color = ClinicalTextPrimary
+                color = clinicalColors().textPrimary
             )
             OutlinedButton(
                 onClick = onViewAllSnapshots,
@@ -614,7 +609,8 @@ fun HolterReportView(
             ArrhythmiaSnapshotCard(
                 snapshot = snap,
                 onInspect = { inspectedSnapshot = snap },
-                onExportPdf = { onExportSnapshotPdf(snap) }
+                onExportPdf = { onExportSnapshotPdf(snap) },
+                onRemoveFalsePositive = { onRemoveFalsePositive(snap) }
             )
         }
     }
@@ -635,8 +631,8 @@ private fun SymptomDiaryReportSection(
             .fillMaxWidth()
             .testTag("section_holter_symptoms"),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
-        border = BorderStroke(1.dp, ClinicalBorder)
+        colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
+        border = BorderStroke(1.dp, clinicalColors().border)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -652,12 +648,12 @@ private fun SymptomDiaryReportSection(
                         text = "Patient Symptom Diary (${symptoms.size})",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MedicalNavy
+                        color = clinicalColors().strongText
                     )
                     Text(
                         text = "Separate from PAC/PVC/SVT counts",
                         fontSize = 11.sp,
-                        color = ClinicalTextSecondary
+                        color = clinicalColors().textSecondary
                     )
                 }
                 OutlinedButton(
@@ -680,7 +676,7 @@ private fun SymptomDiaryReportSection(
                 Text(
                     text = "No patient symptoms marked for this session. Use one-tap MARK on Live ECG or tap Mark / Back-date to log an earlier symptom.",
                     fontSize = 12.sp,
-                    color = ClinicalTextSecondary,
+                    color = clinicalColors().textSecondary,
                     lineHeight = 17.sp
                 )
             } else {
@@ -689,7 +685,7 @@ private fun SymptomDiaryReportSection(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
-                        .background(MedicalNavy)
+                        .background(clinicalColors().strongSurface)
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     TableCell("Time", Color.White, 0.95f, bold = true)
@@ -710,13 +706,13 @@ private fun SymptomDiaryReportSection(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (idx % 2 == 1) ClinicalCardBg else Color.Transparent)
+                            .background(if (idx % 2 == 1) clinicalColors().cardBg else Color.Transparent)
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                        TableCell(timeLabel, ClinicalTextPrimary, 0.95f)
-                        TableCell(s.tag.ifBlank { "Marked" }, ClinicalTextPrimary, 1.3f, bold = true)
+                        TableCell(timeLabel, clinicalColors().textPrimary, 0.95f)
+                        TableCell(s.tag.ifBlank { "Marked" }, clinicalColors().textPrimary, 1.3f, bold = true)
                         TableCell(if (s.heartRateBpm > 0) "${s.heartRateBpm}" else "-", MedicalTeal, 0.55f)
-                        TableCell(detailLabel, ClinicalTextSecondary, 1.2f)
+                        TableCell(detailLabel, clinicalColors().textSecondary, 1.2f)
                     }
                 }
                 if (symptoms.any { it.isBackDated }) {
@@ -727,13 +723,13 @@ private fun SymptomDiaryReportSection(
                     )
                 }
 
-                HorizontalDivider(color = ClinicalBorder)
+                HorizontalDivider(color = clinicalColors().border)
 
                 Text(
                     text = "Correlated ECG Strips",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ClinicalTextPrimary
+                    color = clinicalColors().textPrimary
                 )
                 symptoms.forEach { entry ->
                     SymptomRowCard(
@@ -752,15 +748,20 @@ private fun SymptomDiaryReportSection(
 private fun ReportKvRow(
     key: String,
     value: String,
-    valueColor: Color = ClinicalTextPrimary
+    valueColor: Color? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = key, fontSize = 12.sp, color = ClinicalTextSecondary)
-        Text(text = value, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = valueColor)
+        Text(text = key, fontSize = 12.sp, color = clinicalColors().textSecondary)
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = valueColor ?: clinicalColors().textPrimary
+        )
     }
 }
 
@@ -781,8 +782,8 @@ private fun HolterStatTile(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(text = label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
-        Text(text = value, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ClinicalTextPrimary)
-        Text(text = sub, fontSize = 10.sp, color = ClinicalTextSecondary)
+        Text(text = value, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = clinicalColors().textPrimary)
+        Text(text = sub, fontSize = 10.sp, color = clinicalColors().textSecondary)
     }
 }
 

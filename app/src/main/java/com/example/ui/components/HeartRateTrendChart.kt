@@ -43,10 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
 import java.text.SimpleDateFormat
@@ -71,6 +68,7 @@ fun HeartRateTrendChart(
     onSeekTimestamp: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = clinicalColors()
     val zoomOptions = listOf(15, 60, 240, 720, 1440, 2880) // 15m, 1h, 4h, 12h, 24h, 48h
     val hasRealTimeline = hrPoints.isNotEmpty() && sessionStartTimeMs > 0L
     val effectiveEnd = if (hasRealTimeline && sessionEndTimeMs > sessionStartTimeMs) sessionEndTimeMs else (sessionStartTimeMs + 3600_000L)
@@ -107,7 +105,7 @@ fun HeartRateTrendChart(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+        colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
@@ -134,7 +132,7 @@ fun HeartRateTrendChart(
                         text = "Heart Rate Trend",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -144,7 +142,7 @@ fun HeartRateTrendChart(
                             "Min: -  Avg: -  Max: -"
                         },
                         fontSize = 11.sp,
-                        color = ClinicalTextSecondary
+                        color = clinicalColors().textSecondary
                     )
                 }
             }
@@ -158,7 +156,7 @@ fun HeartRateTrendChart(
                 Icon(
                     imageVector = Icons.Default.ZoomIn,
                     contentDescription = null,
-                    tint = ClinicalTextSecondary,
+                    tint = clinicalColors().textSecondary,
                     modifier = Modifier.size(14.dp)
                 )
                 zoomOptions.forEach { minutes ->
@@ -189,8 +187,8 @@ fun HeartRateTrendChart(
                     .fillMaxWidth()
                     .height(110.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White)
-                    .border(1.dp, ClinicalBorder, RoundedCornerShape(8.dp))
+                    .background(clinicalColors().surface)
+                    .border(1.dp, clinicalColors().border, RoundedCornerShape(8.dp))
             ) {
                 Canvas(
                     modifier = Modifier
@@ -243,7 +241,7 @@ fun HeartRateTrendChart(
                         val normY = (bpm - yMinHr) / hrRange
                         val y = (topMargin + plotH) - (normY * plotH)
                         drawLine(
-                            color = Color(0xFFEEEEEE),
+                            color = palette.border,
                             start = Offset(leftMargin, y),
                             end = Offset(w - rightMargin, y),
                             strokeWidth = 1f

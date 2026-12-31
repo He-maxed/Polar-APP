@@ -40,12 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.HrvResult
-import com.example.ui.theme.ClinicalBg
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalGreen
 import com.example.ui.theme.MedicalTeal
 import java.text.SimpleDateFormat
@@ -76,7 +71,7 @@ fun HrvView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ClinicalBg)
+            .background(clinicalColors().bg)
             .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -91,7 +86,7 @@ fun HrvView(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back to Analysis Overview",
-                        tint = ClinicalTextPrimary
+                        tint = clinicalColors().textPrimary
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -100,14 +95,14 @@ fun HrvView(
                 text = "Heart Rate Variability (HRV)",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = ClinicalTextPrimary
+                color = clinicalColors().textPrimary
             )
         }
         // HRV Card (Screenshot 7)
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
@@ -127,7 +122,7 @@ fun HrvView(
                         text = "HRV — Heart rate variability",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                 }
 
@@ -145,7 +140,7 @@ fun HrvView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = ClinicalSurface),
+            colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
@@ -165,7 +160,7 @@ fun HrvView(
                         text = "Respiratory rate:",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClinicalTextPrimary
+                        color = clinicalColors().textPrimary
                     )
                 }
 
@@ -178,7 +173,7 @@ fun HrvView(
                         .fillMaxWidth()
                         .height(200.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFFFAFAFA))
+                        .background(clinicalColors().cardBg)
                         .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(8.dp))
                 ) {
                     RespirationPlotCanvas(hrvResult?.respirationTimeSeries ?: emptyList())
@@ -188,7 +183,7 @@ fun HrvView(
                     text = "Time",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = ClinicalTextSecondary,
+                    color = clinicalColors().textSecondary,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 )
             }
@@ -202,7 +197,7 @@ private fun HrvPillRow(text: String) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFFE5E9EE))
+            .background(clinicalColors().subtleBg)
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -210,7 +205,7 @@ private fun HrvPillRow(text: String) {
             text = text,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = ClinicalTextPrimary
+            color = clinicalColors().textPrimary
         )
     }
 }

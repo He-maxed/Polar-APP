@@ -48,20 +48,11 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.model.ArrhythmiaSnapshot
 import com.example.model.BeatType
 import com.example.model.RhythmEventType
-import com.example.ui.theme.ClinicalBorder
-import com.example.ui.theme.ClinicalCardBg
-import com.example.ui.theme.ClinicalSurface
-import com.example.ui.theme.ClinicalTextPrimary
-import com.example.ui.theme.ClinicalTextSecondary
+import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalGreen
-import com.example.ui.theme.MedicalNavy
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
 import com.example.ui.theme.MedicalTeal
-import com.example.ui.theme.PaperEcgBg
-import com.example.ui.theme.PaperGridMajor
-import com.example.ui.theme.PaperGridMinor
-import com.example.ui.theme.PaperTrace
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -93,13 +84,14 @@ fun EcgSnapshotStripCanvas(
     modifier: Modifier = Modifier,
     heightDp: Int = 135
 ) {
+    val palette = clinicalColors()
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(heightDp.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(PaperEcgBg)
-            .border(1.dp, ClinicalBorder, RoundedCornerShape(8.dp))
+            .background(palette.paperBg)
+            .border(1.dp, palette.border, RoundedCornerShape(8.dp))
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
@@ -111,7 +103,7 @@ fun EcgSnapshotStripCanvas(
             var col = 0
             while (gx <= w) {
                 drawLine(
-                    color = if (col % 5 == 0) PaperGridMajor.copy(alpha = 0.55f) else PaperGridMinor.copy(alpha = 0.65f),
+                    color = if (col % 5 == 0) palette.paperGridMajor.copy(alpha = 0.55f) else palette.paperGridMinor.copy(alpha = 0.65f),
                     start = Offset(gx, 0f),
                     end = Offset(gx, h),
                     strokeWidth = if (col % 5 == 0) 0.9f else 0.45f
@@ -123,7 +115,7 @@ fun EcgSnapshotStripCanvas(
             var row = 0
             while (gy <= h) {
                 drawLine(
-                    color = if (row % 5 == 0) PaperGridMajor.copy(alpha = 0.55f) else PaperGridMinor.copy(alpha = 0.65f),
+                    color = if (row % 5 == 0) palette.paperGridMajor.copy(alpha = 0.55f) else palette.paperGridMinor.copy(alpha = 0.65f),
                     start = Offset(0f, gy),
                     end = Offset(w, gy),
                     strokeWidth = if (row % 5 == 0) 0.9f else 0.45f
@@ -146,7 +138,7 @@ fun EcgSnapshotStripCanvas(
                 lineTo(calX + calW - 3f, midY)
                 lineTo(calX + calW, midY)
             }
-            drawPath(path = calPath, color = PaperTrace, style = Stroke(width = 1.6f))
+            drawPath(path = calPath, color = palette.paperTrace, style = Stroke(width = 1.6f))
 
             val samples = snapshot.leadSamplesMv
             val plotLeft = calX + calW + 6f
@@ -169,7 +161,7 @@ fun EcgSnapshotStripCanvas(
                         tracePath.lineTo(x, y)
                     }
                 }
-                drawPath(path = tracePath, color = PaperTrace, style = Stroke(width = 2.0f))
+                drawPath(path = tracePath, color = palette.paperTrace, style = Stroke(width = 2.0f))
             }
 
             // Plot beat classification dots and labels
@@ -245,8 +237,8 @@ fun ArrhythmiaSnapshotInspectorDialog(
                 .fillMaxWidth()
                 .padding(16.dp),
             shape = RoundedCornerShape(18.dp),
-            color = ClinicalSurface,
-            border = BorderStroke(1.dp, ClinicalBorder),
+            color = clinicalColors().surface,
+            border = BorderStroke(1.dp, clinicalColors().border),
             tonalElevation = 6.dp
         ) {
             Column(
@@ -268,7 +260,7 @@ fun ArrhythmiaSnapshotInspectorDialog(
                         Text(
                             text = "${timeFmt.format(Date(snapshot.eventTimestampMs))} • ${snapshot.leadLabel}",
                             fontSize = 12.sp,
-                            color = ClinicalTextSecondary
+                            color = clinicalColors().textSecondary
                         )
                     }
                     IconButton(
@@ -280,7 +272,7 @@ fun ArrhythmiaSnapshotInspectorDialog(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close Lead Snapshot Inspector",
-                            tint = ClinicalTextPrimary
+                            tint = clinicalColors().textPrimary
                         )
                     }
                 }
@@ -293,8 +285,8 @@ fun ArrhythmiaSnapshotInspectorDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(ClinicalCardBg)
-                        .border(1.dp, ClinicalBorder, RoundedCornerShape(10.dp))
+                        .background(clinicalColors().cardBg)
+                        .border(1.dp, clinicalColors().border, RoundedCornerShape(10.dp))
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -310,7 +302,7 @@ fun ArrhythmiaSnapshotInspectorDialog(
                 Text(
                     text = snapshot.details,
                     fontSize = 13.sp,
-                    color = ClinicalTextPrimary,
+                    color = clinicalColors().textPrimary,
                     lineHeight = 18.sp
                 )
 
@@ -335,7 +327,7 @@ fun ArrhythmiaSnapshotInspectorDialog(
                     OutlinedButton(
                         onClick = { onSavePdf(snapshot) },
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalNavy),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = clinicalColors().strongText),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -371,7 +363,7 @@ fun ArrhythmiaSnapshotInspectorDialog(
 @Composable
 private fun MetricItem(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = label, fontSize = 10.sp, color = ClinicalTextSecondary)
-        Text(text = value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ClinicalTextPrimary)
+        Text(text = label, fontSize = 10.sp, color = clinicalColors().textSecondary)
+        Text(text = value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = clinicalColors().textPrimary)
     }
 }

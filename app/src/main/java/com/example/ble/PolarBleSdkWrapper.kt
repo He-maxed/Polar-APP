@@ -65,6 +65,7 @@ class PolarBleSdkWrapper(private val context: Context) {
     private var reconnectJob: Job? = null
     private var scanTimeoutJob: Job? = null
     private var streamWatchdogJob: Job? = null
+    private var disconnectJob: Job? = null
 
     private val liveFilter = EcgFilter.LiveFilter(fs = 130f, hpCutoffHz = 0.5f, lpCutoffHz = 40f)
     private val ecgClockAligner = PolarTimestampConverter.ClockAligner()
@@ -635,11 +636,27 @@ class PolarBleSdkWrapper(private val context: Context) {
         streamingStartedForDevice = null
         accStartedForDevice = null
         val target = deviceId ?: lastDesiredDeviceId
+        disconnectJob?.cancel()
         if (target != null) {
-            try {
-                api.disconnectFromDevice(target)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error disconnecting device $target", e)
+            // Stop any active PMD measurements before closing GATT so the H10 does not keep
+            // a stale ECG/ACC stream (ERROR_ALREADY_IN_STATE) and notifications tear down cleanly.
+            disconnectJob = scope.launch {
+                try {
+                    api.stopStreaming(target, PmdMeasurementType.ECG)
+                } catch (e: Exception) {
+                    Log.d(TAG, "PMD stop ECG before disconnect skipped: ${e.message}")
+                }
+                try {
+                    api.stopStreaming(target, PmdMeasurementType.ACC)
+                } catch (e: Exception) {
+                    Log.d(TAG, "PMD stop ACC before disconnect skipped: ${e.message}")
+                }
+                delay(300L)
+                try {
+                    api.disconnectFromDevice(target)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error disconnecting device $target", e)
+                }
             }
         }
         _connectionState.value = BleConnectionState.Disconnected
@@ -838,7 +855,11 @@ class PolarBleSdkWrapper(private val context: Context) {
 
     fun cleanup() {
         disconnect()
+        disconnectJob?.cancel()
+        disconnectJob = null
         try {
+            val target = lastDesiredDeviceId
+            if (target != null) api.disconnectFromDevice(target)
             api.cleanup()
             api.shutDown()
         } catch (_: Exception) {

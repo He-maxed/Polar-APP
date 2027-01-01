@@ -15,6 +15,9 @@ Features real-time BLE streaming, 24/7 Holter recording, extrasystole detection 
 
 ## Version Notes
 
+- **v1.6**
+  - **Clean PMD shutdown on disconnect** — explicitly stop ECG and ACC PMD measurements before closing the GATT link, with a 300 ms settle, so the H10 releases its streaming state and notifications tear down without `GATT_FAILURE 257` / `ERROR_ALREADY_IN_STATE` on the next connect.
+
 - **v1.5**
   - **Live-hardware reconnect fix** — increased post-disconnect BLE settle delay to 2.5 s so Android finishes closing the old GATT link before reconnecting (fixes status `257`/`133` connect-then-disconnect drops).
   - **Stale PMD stream cleanup** — when the H10 returns `ERROR_ALREADY_IN_STATE`, explicitly send `STOP_MEASUREMENT(ECG)`, settle 350 ms, and retry the stream once in the same job (fixes ECG silence when another phone/app holds the PMD stream).

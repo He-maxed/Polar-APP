@@ -141,7 +141,7 @@ fun PeriodicResearchView(
             )
             OutlinedButton(
                 onClick = onSearchFromBeginning,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .height(48.dp)
                     .testTag("btn_review_reanalyze")
@@ -163,7 +163,7 @@ fun PeriodicResearchView(
             Button(
                 onClick = { onNavigateTab(AppTab.HOLTER_REPORT) },
                 colors = ButtonDefaults.buttonColors(containerColor = clinicalColors().strongSurface),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
@@ -177,7 +177,7 @@ fun PeriodicResearchView(
             OutlinedButton(
                 onClick = { onNavigateTab(AppTab.ARRHYTHMIA_SNAPSHOTS) },
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalRed),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
@@ -192,7 +192,7 @@ fun PeriodicResearchView(
         // Main Periodic Research Card
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -202,7 +202,7 @@ fun PeriodicResearchView(
             ) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(MedicalTeal.copy(alpha = 0.10f))
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -304,7 +304,7 @@ fun PeriodicResearchView(
                         .fillMaxWidth()
                         .height(48.dp)
                         .testTag("btn_inspect_full_strip"),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal)
                 ) {
                     Row(
@@ -363,7 +363,7 @@ fun PeriodicResearchView(
                         .weight(1f)
                         .height(54.dp)
                         .testTag("btn_wave_analysis"),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalTeal)
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -387,7 +387,7 @@ fun PeriodicResearchView(
                         .weight(1f)
                         .height(54.dp)
                         .testTag("btn_hrv_analysis"),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalTeal)
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -411,7 +411,7 @@ fun PeriodicResearchView(
                         .weight(1f)
                         .height(54.dp)
                         .testTag("btn_activity_analysis"),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalTeal)
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -436,7 +436,7 @@ fun PeriodicResearchView(
                     .fillMaxWidth()
                     .height(48.dp)
                     .testTag("btn_diagnostic"),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = if (showDiagnosisCard) MedicalTeal else clinicalColors().textSecondary
                 )
@@ -463,7 +463,7 @@ fun PeriodicResearchView(
         // Detected Arrhythmias & Rhythm Events Card
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -533,7 +533,7 @@ fun PeriodicResearchView(
                         val endStr = timeFmt.format(Date(event.endTimestampMs))
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = clinicalColors().cardBg),
                             border = BorderStroke(1.dp, clinicalColors().border)
                         ) {
@@ -579,7 +579,7 @@ fun PeriodicResearchView(
                                     OutlinedButton(
                                         onClick = { onJumpToSnippet(event.startTimestampMs) },
                                         modifier = Modifier.height(40.dp),
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(18.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalTeal)
                                     ) {
                                         Text(
@@ -599,7 +599,7 @@ fun PeriodicResearchView(
         // Evolution of extrasystoles over time Chart Card
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -616,9 +616,9 @@ fun PeriodicResearchView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(130.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
-                        .border(1.dp, clinicalColors().border, RoundedCornerShape(8.dp))
+                        .border(1.dp, clinicalColors().border, RoundedCornerShape(18.dp))
                         .padding(8.dp)
                 ) {
                     EvolutionExtrasystolesChart(rhythmEvents = rhythmEvents.filter { it.type.isArrhythmia })
@@ -630,7 +630,7 @@ fun PeriodicResearchView(
         if (showDiagnosisCard) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
@@ -688,7 +688,7 @@ private fun StatPillBox(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(bgColor)
             .padding(vertical = 10.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally

@@ -89,9 +89,9 @@ fun EcgSnapshotStripCanvas(
         modifier = modifier
             .fillMaxWidth()
             .height(heightDp.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(palette.paperBg)
-            .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(18.dp))
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
@@ -236,7 +236,7 @@ fun ArrhythmiaSnapshotInspectorDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(24.dp),
             color = clinicalColors().surface,
             border = BorderStroke(1.dp, clinicalColors().border),
             tonalElevation = 6.dp
@@ -284,9 +284,9 @@ fun ArrhythmiaSnapshotInspectorDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
-                        .border(1.dp, clinicalColors().border, RoundedCornerShape(10.dp))
+                        .border(1.dp, clinicalColors().border, RoundedCornerShape(18.dp))
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -314,7 +314,7 @@ fun ArrhythmiaSnapshotInspectorDialog(
                     Button(
                         onClick = { onExportPdf(snapshot) },
                         colors = ButtonDefaults.buttonColors(containerColor = MedicalRed),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -326,7 +326,7 @@ fun ArrhythmiaSnapshotInspectorDialog(
                     }
                     OutlinedButton(
                         onClick = { onSavePdf(snapshot) },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(18.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = clinicalColors().strongText),
                         modifier = Modifier
                             .weight(1f)
@@ -344,7 +344,7 @@ fun ArrhythmiaSnapshotInspectorDialog(
                         onDismiss()
                         onOpenInFullStrip(snapshot)
                     },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalTeal),
                     modifier = Modifier
                         .fillMaxWidth()

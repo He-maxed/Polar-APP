@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -41,18 +42,19 @@ fun ClinicalBottomNavigation(
     onTabSelected: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(clinicalColors().surface)
+            .background(clinicalColors().bg)
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 10.dp)
     ) {
-        HorizontalDivider(color = clinicalColors().border.copy(alpha = 0.7f), thickness = 1.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .clip(RoundedCornerShape(50))
+                .background(clinicalColors().cardBg)
+                .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             NavTabItem(
@@ -98,37 +100,22 @@ private fun NavTabItem(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { onClick() }
-            .padding(vertical = 4.dp)
-            .testTag(testTag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
-                .width(56.dp)
-                .height(30.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .background(if (isSelected) MedicalTeal.copy(alpha = 0.14f) else clinicalColors().surface),
+                .size(52.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (isSelected) MedicalTeal else Color.Transparent)
+                .clickable { onClick() }
+                .testTag(testTag),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (isSelected) MedicalTeal else clinicalColors().textSecondary,
-                modifier = Modifier.size(20.dp)
+                tint = if (isSelected) Color.White else clinicalColors().textSecondary,
+                modifier = Modifier.size(24.dp)
             )
         }
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            color = if (isSelected) MedicalTeal else clinicalColors().textSecondary
-        )
     }
 }

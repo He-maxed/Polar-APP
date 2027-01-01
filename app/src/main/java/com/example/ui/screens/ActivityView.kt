@@ -99,7 +99,7 @@ fun ActivityView(
         // Physical Activity Card
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -152,9 +152,9 @@ fun ActivityView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
-                        .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(18.dp))
                 ) {
                     ActivityChartCanvas(
                         velSeries = activityData?.velocityTimeSeries ?: emptyList(),
@@ -175,7 +175,7 @@ fun ActivityView(
         // Heart Zones Card
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -240,7 +240,7 @@ private fun ActivityMetricRow(label: String, value: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(clinicalColors().subtleBg)
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
@@ -286,7 +286,7 @@ private fun ZoneDistributionBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(28.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(10.dp))
         ) {
             // Blue portion
             Box(

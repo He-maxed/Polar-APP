@@ -25,7 +25,7 @@ object AppPreferences {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun isDarkMode(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_DARK_MODE, false)
+        prefs(context).getBoolean(KEY_DARK_MODE, true)
 
     fun setDarkMode(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_DARK_MODE, enabled).apply()

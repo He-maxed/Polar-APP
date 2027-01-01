@@ -149,9 +149,9 @@ fun OscilloscopeView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(MedicalRed.copy(alpha = 0.10f))
-                    .border(BorderStroke(1.dp, MedicalRed.copy(alpha = 0.45f)), RoundedCornerShape(10.dp))
+                    .border(BorderStroke(1.dp, MedicalRed.copy(alpha = 0.45f)), RoundedCornerShape(18.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -178,7 +178,7 @@ fun OscilloscopeView(
                 Button(
                     onClick = onOpenPermissionsGuard,
                     colors = ButtonDefaults.buttonColors(containerColor = MedicalRed),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("btn_live_grant_perms")
@@ -204,9 +204,9 @@ fun OscilloscopeView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(statusColor.copy(alpha = 0.08f))
-                    .border(BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)), RoundedCornerShape(10.dp))
+                    .border(BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)), RoundedCornerShape(18.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -233,7 +233,7 @@ fun OscilloscopeView(
                 if (connectionState is BleConnectionState.Scanning || connectionState is BleConnectionState.Connecting) {
                     OutlinedButton(
                         onClick = onToggleConnection,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("btn_live_stop_scan")
@@ -244,7 +244,7 @@ fun OscilloscopeView(
                     Button(
                         onClick = onToggleConnection,
                         colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("btn_live_connect")
@@ -285,6 +285,36 @@ fun OscilloscopeView(
             else -> MedicalGreen
         }
 
+        // Heart rate hero card
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp))
+                .background(
+                    androidx.compose.ui.graphics.Brush.linearGradient(
+                        listOf(clinicalColors().cardBg, clinicalColors().cardBg, MedicalTeal.copy(alpha = 0.35f))
+                    )
+                )
+                .padding(24.dp)
+                .testTag("tile_monitor_hr")
+        ) {
+            Text("Heart rate", fontSize = 14.sp, color = clinicalColors().textSecondary)
+            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = if (heartRateBpm > 0) "$heartRateBpm" else "--",
+                    fontSize = 72.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = clinicalColors().textPrimary
+                )
+                Text(
+                    " bpm",
+                    fontSize = 20.sp,
+                    color = MedicalTeal,
+                    modifier = Modifier.padding(bottom = 14.dp)
+                )
+            }
+        }
+
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -293,14 +323,6 @@ fun OscilloscopeView(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                MonitorMetricTile(
-                    icon = Icons.Default.Favorite,
-                    label = "Heart Rate",
-                    value = if (heartRateBpm > 0) "$heartRateBpm bpm" else "-- bpm",
-                    accentColor = if (heartRateBpm > 0) MedicalRed else clinicalColors().textSecondary,
-                    testTag = "tile_monitor_hr",
-                    modifier = Modifier.weight(1f)
-                )
                 MonitorMetricTile(
                     icon = Icons.Default.Schedule,
                     label = if (isRecording) "Recording" else "Elapsed",
@@ -347,7 +369,7 @@ fun OscilloscopeView(
         Button(
             onClick = { onQuickMarkSymptom() },
             colors = ButtonDefaults.buttonColors(containerColor = clinicalColors().strongSurface),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(60.dp)
@@ -371,7 +393,7 @@ fun OscilloscopeView(
         // Secondary action to back-date an earlier symptom
         OutlinedButton(
             onClick = { showNewBackDateDialog = true },
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(18.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
@@ -397,9 +419,9 @@ fun OscilloscopeView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(MedicalGreen.copy(alpha = 0.12f))
-                    .border(BorderStroke(1.dp, MedicalGreen.copy(alpha = 0.35f)), RoundedCornerShape(10.dp))
+                    .border(BorderStroke(1.dp, MedicalGreen.copy(alpha = 0.35f)), RoundedCornerShape(18.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -426,7 +448,7 @@ fun OscilloscopeView(
                 Button(
                     onClick = { editingSymptom = lastMarkedSymptom },
                     colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("btn_add_symptom_details")
@@ -444,7 +466,7 @@ fun OscilloscopeView(
                 color = MedicalRed,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(MedicalRed.copy(alpha = 0.08f))
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             )
@@ -453,7 +475,7 @@ fun OscilloscopeView(
         // Live Captured Arrhythmias
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
@@ -522,7 +544,7 @@ fun OscilloscopeView(
         if (symptoms.isNotEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
@@ -561,9 +583,9 @@ private fun MonitorMetricTile(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(clinicalColors().surface)
-            .border(BorderStroke(1.dp, clinicalColors().border), RoundedCornerShape(12.dp))
+            .border(BorderStroke(1.dp, clinicalColors().border), RoundedCornerShape(18.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,

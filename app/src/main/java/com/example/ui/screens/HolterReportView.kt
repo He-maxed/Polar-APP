@@ -188,9 +188,9 @@ fun HolterReportView(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .background(MedicalOrange.copy(alpha = 0.12f))
-                .border(BorderStroke(1.dp, MedicalOrange.copy(alpha = 0.45f)), RoundedCornerShape(12.dp))
+                .border(BorderStroke(1.dp, MedicalOrange.copy(alpha = 0.45f)), RoundedCornerShape(18.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .testTag("banner_not_clinician_reviewed"),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -217,7 +217,7 @@ fun HolterReportView(
             Button(
                 onClick = onExportFullHolterPdf,
                 colors = ButtonDefaults.buttonColors(containerColor = MedicalRed),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
@@ -231,7 +231,7 @@ fun HolterReportView(
             OutlinedButton(
                 onClick = onSaveFullHolterPdf,
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = clinicalColors().strongText),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
@@ -246,7 +246,7 @@ fun HolterReportView(
         if (report == null || report.totalBeats == 0) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
                 border = BorderStroke(1.dp, clinicalColors().border)
             ) {
@@ -308,7 +308,7 @@ fun HolterReportView(
         // 1. Acquisition Overview Card
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             border = BorderStroke(1.dp, clinicalColors().border)
         ) {
@@ -354,7 +354,7 @@ fun HolterReportView(
         // 2. Heart Rate, Ventricular (PVC), & Supraventricular (PAC / SVT) Breakdown
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             border = BorderStroke(1.dp, clinicalColors().border)
         ) {
@@ -402,7 +402,7 @@ fun HolterReportView(
 
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             border = BorderStroke(1.dp, clinicalColors().border)
         ) {
@@ -437,7 +437,7 @@ fun HolterReportView(
         if (wRes != null || hrv != null) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
                 border = BorderStroke(1.dp, clinicalColors().border)
             ) {
@@ -498,7 +498,7 @@ fun HolterReportView(
         if (report.hourlyStats.isNotEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
                 border = BorderStroke(1.dp, clinicalColors().border)
             ) {
@@ -515,7 +515,7 @@ fun HolterReportView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(clinicalColors().strongSurface)
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
@@ -548,7 +548,7 @@ fun HolterReportView(
         // 6. 100% Real Clinical Findings
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             border = BorderStroke(1.dp, clinicalColors().border)
         ) {
@@ -630,7 +630,7 @@ private fun SymptomDiaryReportSection(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("section_holter_symptoms"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
         border = BorderStroke(1.dp, clinicalColors().border)
     ) {
@@ -684,7 +684,7 @@ private fun SymptomDiaryReportSection(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(clinicalColors().strongSurface)
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
@@ -775,9 +775,9 @@ private fun HolterStatTile(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(color.copy(alpha = 0.08f))
-            .border(1.dp, color.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+            .border(1.dp, color.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
             .padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

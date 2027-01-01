@@ -106,7 +106,7 @@ fun WaveAnalysisView(
         // Superimposed Waveform Plot Card (Screenshot 8)
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -133,9 +133,9 @@ fun WaveAnalysisView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(210.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
-                        .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(18.dp))
                 ) {
                     SuperimposedWaveCanvas(
                         sampleBeats = waveAnalysis?.sampleBeats ?: emptyList(),
@@ -148,7 +148,7 @@ fun WaveAnalysisView(
         // Wave analysis Table Card
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -309,7 +309,7 @@ private fun WaveTableRow(
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(if (item.isWarning) Color(0xFFE28169) else Color(0xFF68B27F))
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {

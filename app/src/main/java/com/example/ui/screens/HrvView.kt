@@ -101,7 +101,7 @@ fun HrvView(
         // HRV Card (Screenshot 7)
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -139,7 +139,7 @@ fun HrvView(
         // Respiratory Rate Card (Screenshot 7)
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -172,9 +172,9 @@ fun HrvView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
-                        .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(18.dp))
                 ) {
                     RespirationPlotCanvas(hrvResult?.respirationTimeSeries ?: emptyList())
                 }
@@ -196,7 +196,7 @@ private fun HrvPillRow(text: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(clinicalColors().subtleBg)
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center

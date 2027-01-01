@@ -222,7 +222,7 @@ fun ArrhythmiaSnapshotsView(
         if (falsePositiveMarks.isNotEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = clinicalColors().cardBg),
                 border = BorderStroke(1.dp, clinicalColors().border)
             ) {
@@ -349,7 +349,7 @@ fun ArrhythmiaSnapshotCard(
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
         border = BorderStroke(1.dp, clinicalColors().border),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -369,7 +369,7 @@ fun ArrhythmiaSnapshotCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(accent.copy(alpha = 0.14f))
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
@@ -423,7 +423,7 @@ fun ArrhythmiaSnapshotCard(
             ) {
                 OutlinedButton(
                     onClick = onInspect,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = clinicalColors().strongText),
                     modifier = Modifier
                         .weight(1f)
@@ -436,7 +436,7 @@ fun ArrhythmiaSnapshotCard(
                 }
                 Button(
                     onClick = onExportPdf,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MedicalRed),
                     modifier = Modifier
                         .weight(1f)
@@ -450,7 +450,7 @@ fun ArrhythmiaSnapshotCard(
                 if (onRemoveFalsePositive != null) {
                     OutlinedButton(
                         onClick = onRemoveFalsePositive,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(18.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalRed),
                         modifier = Modifier
                             .weight(0.9f)

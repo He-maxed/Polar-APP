@@ -226,9 +226,9 @@ fun SymptomEditorDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
-                        .border(1.dp, clinicalColors().border, RoundedCornerShape(8.dp))
+                        .border(1.dp, clinicalColors().border, RoundedCornerShape(18.dp))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -259,7 +259,7 @@ fun SymptomEditorDialog(
                                 fontWeight = FontWeight.Bold,
                                 color = MedicalOrange,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(MedicalOrange.copy(alpha = 0.14f))
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
@@ -370,7 +370,7 @@ fun SymptomRowCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("symptom_card_${entry.id}"),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
         border = BorderStroke(1.dp, clinicalColors().border)
     ) {
@@ -401,7 +401,7 @@ fun SymptomRowCard(
                                 fontWeight = FontWeight.Bold,
                                 color = severityColor,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(severityColor.copy(alpha = 0.14f))
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
@@ -413,7 +413,7 @@ fun SymptomRowCard(
                                 fontWeight = FontWeight.Bold,
                                 color = MedicalOrange,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(MedicalOrange.copy(alpha = 0.14f))
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
@@ -513,9 +513,9 @@ fun SymptomRowCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
-                        .border(1.dp, clinicalColors().border, RoundedCornerShape(8.dp)),
+                        .border(1.dp, clinicalColors().border, RoundedCornerShape(18.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(

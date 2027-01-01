@@ -141,9 +141,9 @@ fun RealtimeEcgCanvas(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(palette.surface)
-            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(24.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -169,7 +169,7 @@ fun RealtimeEcgCanvas(
 
             OutlinedButton(
                 onClick = { toolsExpanded = !toolsExpanded },
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, if (toolsExpanded || calipersEnabled) MedicalTeal else palette.border),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -206,9 +206,9 @@ fun RealtimeEcgCanvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(canvasHeight)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .background(palette.paperBg)
-                .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+                .border(1.dp, palette.border, RoundedCornerShape(18.dp))
                 .pointerInput(interactiveCalipers, isPaused) {
                     if (interactiveCalipers) {
                         detectDragGestures { change, _ ->
@@ -391,7 +391,7 @@ fun RealtimeEcgCanvas(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xCC263238))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -449,9 +449,9 @@ fun RealtimeEcgCanvas(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(palette.cardBg)
-                    .border(BorderStroke(1.dp, palette.border), RoundedCornerShape(10.dp))
+                    .border(BorderStroke(1.dp, palette.border), RoundedCornerShape(18.dp))
                     .padding(12.dp)
                     .testTag("panel_monitor_tools"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)

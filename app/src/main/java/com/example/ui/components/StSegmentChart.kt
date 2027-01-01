@@ -66,7 +66,7 @@ fun StSegmentChart(
         modifier = modifier
             .fillMaxWidth()
             .testTag("card_st_segment_chart"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
@@ -138,9 +138,9 @@ fun StSegmentChart(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(125.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(clinicalColors().surface)
-                    .border(BorderStroke(1.dp, clinicalColors().border), RoundedCornerShape(8.dp))
+                    .border(BorderStroke(1.dp, clinicalColors().border), RoundedCornerShape(18.dp))
                     .padding(6.dp)
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -234,7 +234,7 @@ fun StSegmentChart(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(clinicalColors().cardBg)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween

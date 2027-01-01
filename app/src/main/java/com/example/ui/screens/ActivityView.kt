@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -154,7 +155,7 @@ fun ActivityView(
                         .height(200.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
-                        .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(18.dp))
+                        .border(1.dp, clinicalColors().border, RoundedCornerShape(18.dp))
                 ) {
                     ActivityChartCanvas(
                         velSeries = activityData?.velocityTimeSeries ?: emptyList(),
@@ -286,7 +287,7 @@ private fun ZoneDistributionBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(28.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(18.dp))
         ) {
             // Blue portion
             Box(
@@ -328,6 +329,8 @@ private fun ActivityChartCanvas(
     velSeries: List<Pair<Long, Float>>,
     cadSeries: List<Pair<Long, Float>>
 ) {
+    val gridColor = clinicalColors().border
+    val axisTextColor = clinicalColors().textSecondary.toArgb()
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
@@ -338,7 +341,7 @@ private fun ActivityChartCanvas(
         val plotH = h - bottomMargin - 10f
 
         val paint = android.graphics.Paint().apply {
-            color = android.graphics.Color.GRAY
+            color = axisTextColor
             textSize = 20f
             isAntiAlias = true
         }
@@ -349,7 +352,7 @@ private fun ActivityChartCanvas(
             val frac = v / 15f
             val y = (10f + plotH) - (frac * plotH)
             drawLine(
-                color = Color(0xFFECEFF1),
+                color = gridColor,
                 start = Offset(leftMargin, y),
                 end = Offset(w - rightMargin, y),
                 strokeWidth = 1f

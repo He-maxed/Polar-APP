@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -711,6 +712,8 @@ private fun StatPillBox(
 
 @Composable
 private fun EvolutionExtrasystolesChart(rhythmEvents: List<RhythmEvent>) {
+    val gridColor = clinicalColors().border
+    val labelColor = clinicalColors().textSecondary.toArgb()
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
@@ -722,7 +725,7 @@ private fun EvolutionExtrasystolesChart(rhythmEvents: List<RhythmEvent>) {
 
         val gridYSteps = 4
         val labelPaint = android.graphics.Paint().apply {
-            color = android.graphics.Color.rgb(96, 112, 128)
+            color = labelColor
             textSize = 20f
             isAntiAlias = true
         }
@@ -731,7 +734,7 @@ private fun EvolutionExtrasystolesChart(rhythmEvents: List<RhythmEvent>) {
         for (i in 0..gridYSteps) {
             val y = paddingTop + plotH * (i.toFloat() / gridYSteps)
             drawLine(
-                color = Color(0xFFE2E8F0),
+                color = gridColor,
                 start = Offset(paddingLeft, y),
                 end = Offset(w, y),
                 strokeWidth = 1f

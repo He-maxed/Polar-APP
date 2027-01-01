@@ -496,7 +496,9 @@ fun MainAppScreen(
                         onTogglePause = { viewModel.toggleLivePause() },
                         onBookmarkSnippet = { viewModel.bookmarkSymptomSnippet(it) },
                         rhythmEvents = liveRhythmEvents,
-                        liveSnapshots = liveSnapshots,
+                        liveSnapshots = liveSnapshots.filterNot {
+                            FalsePositiveMatcher.matchesSnapshot(it, falsePositives)
+                        },
                         signalQuality = signalQuality,
                         onJumpToSnippet = { timestamp -> viewModel.jumpToSnippet(timestamp) },
                         onExportSnapshotPdf = { snap -> viewModel.exportSnapshotPdf(context, snap, openOrShare = true) },

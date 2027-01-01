@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -369,7 +370,7 @@ fun ArrhythmiaSnapshotCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(accent.copy(alpha = 0.14f))
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
@@ -419,47 +420,54 @@ fun ArrhythmiaSnapshotCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
                     onClick = onInspect,
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = clinicalColors().strongText),
+                    contentPadding = PaddingValues(0.dp),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+                        .size(48.dp)
                         .testTag("btn_inspect_snap_${snapshot.id}")
                 ) {
-                    Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Inspect Lead", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Icon(
+                        imageVector = Icons.Default.Visibility,
+                        contentDescription = "Inspect lead",
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
                 Button(
                     onClick = onExportPdf,
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MedicalRed),
+                    contentPadding = PaddingValues(0.dp),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+                        .size(48.dp)
                         .testTag("btn_pdf_snap_${snapshot.id}")
                 ) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Export PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Icon(
+                        imageVector = Icons.Default.PictureAsPdf,
+                        contentDescription = "Export PDF",
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
                 if (onRemoveFalsePositive != null) {
                     OutlinedButton(
                         onClick = onRemoveFalsePositive,
                         shape = RoundedCornerShape(18.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalRed),
+                        contentPadding = PaddingValues(0.dp),
                         modifier = Modifier
-                            .weight(0.9f)
-                            .height(48.dp)
+                            .size(48.dp)
                             .testTag("btn_remove_fp_${snapshot.id}")
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Remove FP", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Remove false positive",
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }

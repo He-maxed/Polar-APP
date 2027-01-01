@@ -259,7 +259,7 @@ fun SymptomEditorDialog(
                                 fontWeight = FontWeight.Bold,
                                 color = MedicalOrange,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(18.dp))
                                     .background(MedicalOrange.copy(alpha = 0.14f))
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
@@ -401,7 +401,7 @@ fun SymptomRowCard(
                                 fontWeight = FontWeight.Bold,
                                 color = severityColor,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(18.dp))
                                     .background(severityColor.copy(alpha = 0.14f))
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
@@ -413,7 +413,7 @@ fun SymptomRowCard(
                                 fontWeight = FontWeight.Bold,
                                 color = MedicalOrange,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(18.dp))
                                     .background(MedicalOrange.copy(alpha = 0.14f))
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             )

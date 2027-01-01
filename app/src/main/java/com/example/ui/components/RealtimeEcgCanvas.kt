@@ -391,7 +391,7 @@ fun RealtimeEcgCanvas(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(8.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xCC263238))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -501,8 +501,8 @@ fun RealtimeEcgCanvas(
                                 onClick = { setVoltageScale(voltage) },
                                 label = { Text(voltage.label, fontSize = 11.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Color(0xFF37474F),
-                                    selectedLabelColor = Color.White
+                                    selectedContainerColor = clinicalColors().subtleBg,
+                                    selectedLabelColor = clinicalColors().strongText
                                 ),
                                 modifier = Modifier.testTag("chip_gain_${voltage.name}")
                             )

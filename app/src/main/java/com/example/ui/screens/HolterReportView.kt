@@ -515,7 +515,7 @@ fun HolterReportView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(clinicalColors().strongSurface)
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
@@ -684,7 +684,7 @@ private fun SymptomDiaryReportSection(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().strongSurface)
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {

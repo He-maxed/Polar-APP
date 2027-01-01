@@ -135,7 +135,7 @@ fun WaveAnalysisView(
                         .height(210.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
-                        .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(18.dp))
+                        .border(1.dp, clinicalColors().border, RoundedCornerShape(18.dp))
                 ) {
                     SuperimposedWaveCanvas(
                         sampleBeats = waveAnalysis?.sampleBeats ?: emptyList(),
@@ -309,7 +309,7 @@ private fun WaveTableRow(
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(if (item.isWarning) Color(0xFFE28169) else Color(0xFF68B27F))
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
@@ -427,7 +427,7 @@ private fun SuperimposedWaveCanvas(
 
                 drawPath(
                     path = path,
-                    color = Color(0xFF455A64).copy(alpha = 0.22f),
+                    color = palette.border,
                     style = Stroke(width = 1.6f)
                 )
             }

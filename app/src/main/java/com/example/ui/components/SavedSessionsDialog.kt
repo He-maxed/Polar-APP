@@ -279,7 +279,7 @@ private fun SessionRowItem(
                         fontWeight = FontWeight.Bold,
                         color = badgeColor,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(badgeColor.copy(alpha = 0.14f))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                             .testTag("badge_status_${session.sessionId}")

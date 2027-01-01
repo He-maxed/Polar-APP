@@ -86,11 +86,11 @@ fun AdvancedSettingsDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
                         .border(
                             BorderStroke(1.dp, if (darkTheme) MedicalTeal.copy(alpha = 0.45f) else clinicalColors().border),
-                            RoundedCornerShape(10.dp)
+                            RoundedCornerShape(18.dp)
                         )
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -134,11 +134,11 @@ fun AdvancedSettingsDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
                         .border(
                             BorderStroke(1.dp, if (allSurvivalPermissionsGranted) MedicalGreen.copy(alpha = 0.35f) else clinicalColors().border),
-                            RoundedCornerShape(10.dp)
+                            RoundedCornerShape(18.dp)
                         )
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -170,7 +170,7 @@ fun AdvancedSettingsDialog(
                                 onOpenPermissionsGuard()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(18.dp),
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("btn_adv_open_perms")
@@ -184,7 +184,7 @@ fun AdvancedSettingsDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
                         .border(
                             BorderStroke(
@@ -195,7 +195,7 @@ fun AdvancedSettingsDialog(
                                     else -> clinicalColors().border
                                 }
                             ),
-                            RoundedCornerShape(10.dp)
+                            RoundedCornerShape(18.dp)
                         )
                         .padding(12.dp)
                         .testTag("section_advanced_root_guard"),
@@ -242,7 +242,7 @@ fun AdvancedSettingsDialog(
                             OutlinedButton(
                                 onClick = onDisableRootKeepAlive,
                                 enabled = !rootKeepAliveState.isBusy,
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("btn_perm_root_disable")
@@ -256,7 +256,7 @@ fun AdvancedSettingsDialog(
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (rootKeepAliveState.rootAvailable) MedicalOrange else MedicalTeal
                                 ),
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("btn_perm_root_enable")

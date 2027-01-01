@@ -153,7 +153,7 @@ fun SavedSessionsView(
 
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface)
         ) {
             Row(
@@ -245,7 +245,7 @@ private fun SessionRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() },
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
@@ -279,7 +279,7 @@ private fun SessionRowItem(
                         fontWeight = FontWeight.Bold,
                         color = badgeColor,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(badgeColor.copy(alpha = 0.14f))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                             .testTag("badge_status_${session.sessionId}")

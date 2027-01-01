@@ -155,11 +155,11 @@ private fun PermissionStatusRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(clinicalColors().cardBg)
             .border(
                 BorderStroke(1.dp, if (granted) MedicalGreen.copy(alpha = 0.35f) else clinicalColors().border),
-                RoundedCornerShape(10.dp)
+                RoundedCornerShape(18.dp)
             )
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -197,7 +197,7 @@ private fun PermissionStatusRow(
             Button(
                 onClick = onAction,
                 colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .height(48.dp)
                     .testTag(testTag)

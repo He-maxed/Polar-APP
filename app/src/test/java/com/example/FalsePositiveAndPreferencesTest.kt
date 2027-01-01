@@ -29,11 +29,11 @@ import org.robolectric.annotation.Config
 class FalsePositiveAndPreferencesTest {
 
     @Test
-    fun preferencesDefaultToLightClinicalThemeAndStandardMonitorTools() {
+    fun preferencesDefaultToDarkThemeAndStandardMonitorTools() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("polar_holter_prefs", Context.MODE_PRIVATE).edit().clear().commit()
 
-        assertFalse(AppPreferences.isDarkMode(context))
+        assertTrue(AppPreferences.isDarkMode(context))
         assertEquals(EcgDisplayMode.SINGLE_SWEEP, AppPreferences.getMonitorDisplayMode(context))
         assertEquals(EcgTimeScale.SPEED_25, AppPreferences.getMonitorTimeScale(context))
         assertEquals(EcgVoltageScale.GAIN_10, AppPreferences.getMonitorVoltageScale(context))

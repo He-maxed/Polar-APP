@@ -163,7 +163,7 @@ fun ClinicalTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(clinicalColors().surface)
+            .background(clinicalColors().bg)
     ) {
         Column(
             modifier = Modifier
@@ -346,7 +346,6 @@ fun ClinicalTopBar(
                 )
             }
         }
-        HorizontalDivider(color = clinicalColors().border.copy(alpha = 0.8f), thickness = 1.dp)
     }
 }
 
@@ -364,9 +363,9 @@ private fun TopBarPillButton(
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(backgroundColor)
-            .border(BorderStroke(1.dp, borderColor), RoundedCornerShape(12.dp))
+            .border(BorderStroke(1.dp, borderColor), RoundedCornerShape(18.dp))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag(testTag),

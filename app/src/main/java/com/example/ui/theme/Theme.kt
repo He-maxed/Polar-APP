@@ -33,12 +33,12 @@ private val ClinicalDarkColorScheme = darkColorScheme(
     secondary = OscCaliperCyan,
     onSecondary = Color.Black,
     background = OscDarkBg,
-    onBackground = Color(0xFFE0E6ED),
-    surface = Color(0xFF141D26),
-    onSurface = Color(0xFFE0E6ED),
-    surfaceVariant = Color(0xFF1B2733),
-    onSurfaceVariant = Color(0xFF93A4B7),
-    outline = Color(0xFF2C3E50),
+    onBackground = Color(0xFFF5F5F6),
+    surface = Color(0xFF19191C),
+    onSurface = Color(0xFFF5F5F6),
+    surfaceVariant = Color(0xFF202024),
+    onSurfaceVariant = Color(0xFF9B9BA3),
+    outline = Color(0xFF2C2C31),
     error = Color(0xFFFF6B6B)
 )
 

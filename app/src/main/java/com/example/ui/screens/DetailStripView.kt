@@ -147,7 +147,7 @@ fun DetailStripView(
             // Date & Session Duration Badge
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(palette.border.copy(alpha = 0.4f))
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
@@ -176,7 +176,7 @@ fun DetailStripView(
         // Main ECG Plot Card
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -281,9 +281,9 @@ fun DetailStripView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(if (isSixRowMode) 320.dp else 210.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().paperBg)
-                        .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(18.dp))
                 ) {
                     if (isSixRowMode) {
                         EcgSixRowStripCanvas(
@@ -519,9 +519,9 @@ private fun ActionTileButton(
     Column(
         modifier = modifier
             .height(78.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(clinicalColors().surface)
-            .border(1.5.dp, tint.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+            .border(1.5.dp, tint.copy(alpha = 0.8f), RoundedCornerShape(18.dp))
             .clickable { onClick() }
             .padding(8.dp)
             .testTag(testTag),
@@ -558,7 +558,7 @@ private fun ControlKeyButton(
     Column(
         modifier = modifier
             .height(46.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(palette.subtleBg)
             .clickable { onClick() }
             .testTag(testTag),

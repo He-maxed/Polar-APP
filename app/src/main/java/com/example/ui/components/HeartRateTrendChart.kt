@@ -104,7 +104,7 @@ fun HeartRateTrendChart(
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
@@ -186,9 +186,9 @@ fun HeartRateTrendChart(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(110.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(clinicalColors().surface)
-                    .border(1.dp, clinicalColors().border, RoundedCornerShape(8.dp))
+                    .border(1.dp, clinicalColors().border, RoundedCornerShape(18.dp))
             ) {
                 Canvas(
                     modifier = Modifier

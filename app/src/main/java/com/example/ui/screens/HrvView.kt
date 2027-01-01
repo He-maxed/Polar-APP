@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,7 +102,7 @@ fun HrvView(
         // HRV Card (Screenshot 7)
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -139,7 +140,7 @@ fun HrvView(
         // Respiratory Rate Card (Screenshot 7)
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = clinicalColors().surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
@@ -172,9 +173,9 @@ fun HrvView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(clinicalColors().cardBg)
-                        .border(1.dp, Color(0xFFCFD8DC), RoundedCornerShape(8.dp))
+                        .border(1.dp, clinicalColors().border, RoundedCornerShape(18.dp))
                 ) {
                     RespirationPlotCanvas(hrvResult?.respirationTimeSeries ?: emptyList())
                 }
@@ -196,7 +197,7 @@ private fun HrvPillRow(text: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(clinicalColors().subtleBg)
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center
@@ -212,6 +213,8 @@ private fun HrvPillRow(text: String) {
 
 @Composable
 private fun RespirationPlotCanvas(respirationTimeSeries: List<Pair<Long, Float>>) {
+    val gridColor = clinicalColors().border
+    val axisTextColor = clinicalColors().textSecondary.toArgb()
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
@@ -221,7 +224,7 @@ private fun RespirationPlotCanvas(respirationTimeSeries: List<Pair<Long, Float>>
         val plotH = h - bottomMargin - 10f
 
         val paint = android.graphics.Paint().apply {
-            color = android.graphics.Color.GRAY
+            color = axisTextColor
             textSize = 20f
             isAntiAlias = true
         }
@@ -236,7 +239,7 @@ private fun RespirationPlotCanvas(respirationTimeSeries: List<Pair<Long, Float>>
             val frac = (tick - minY) / rangeY
             val y = (10f + plotH) - (frac * plotH)
             drawLine(
-                color = Color(0xFFECEFF1),
+                color = gridColor,
                 start = Offset(leftMargin, y),
                 end = Offset(w - 10f, y),
                 strokeWidth = 1f

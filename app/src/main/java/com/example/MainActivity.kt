@@ -52,6 +52,7 @@ import com.example.ui.components.AdvancedSettingsDialog
 import com.example.ui.components.ClinicalBottomNavigation
 import com.example.ui.components.ClinicalTopBar
 import com.example.ui.components.PermissionsGuardDialog
+import com.example.ui.components.PreRecordingCheckDialog
 import com.example.ui.screens.ActivityView
 import com.example.ui.screens.ArrhythmiaSnapshotsView
 import com.example.ui.screens.DetailStripView
@@ -230,6 +231,11 @@ fun MainAppScreen(
     val pdfExportStatus by viewModel.pdfExportStatus.collectAsState()
     val pendingSavePdfFile by viewModel.pendingSavePdfFile.collectAsState()
     val lastHolterExportFolder by viewModel.lastHolterExportFolder.collectAsState()
+    val longTermTrends by viewModel.longTermTrends.collectAsState()
+    val liveBreathingHrv by viewModel.liveBreathingHrv.collectAsState()
+    val hrrState by viewModel.hrrState.collectAsState()
+    val sleepSummary by viewModel.sleepSummary.collectAsState()
+    val preRecordingCheck by viewModel.preRecordingCheck.collectAsState()
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -255,6 +261,14 @@ fun MainAppScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.copyPendingPdfToUri(context, uri)
+        }
+    }
+
+    val saveEdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportPendingEdfToUri(context, uri)
         }
     }
 
@@ -443,6 +457,22 @@ fun MainAppScreen(
         )
     }
 
+    if (preRecordingCheck != null) {
+        val checkResult = preRecordingCheck!!
+        LaunchedEffect(Unit) {
+            while (true) {
+                kotlinx.coroutines.delay(1200L)
+                viewModel.requestPreRecordingCheck()
+            }
+        }
+        PreRecordingCheckDialog(
+            result = checkResult,
+            liveSamplesMv = liveBuffer,
+            onStartRecording = { viewModel.confirmStartRecordingFromCheck() },
+            onDismiss = { viewModel.dismissPreRecordingCheck() }
+        )
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = clinicalColors().bg,
@@ -453,7 +483,13 @@ fun MainAppScreen(
                 recordingDurationSeconds = recordingDuration,
                 isRecording = isRecording,
                 onToggleConnection = triggerBluetoothConnect,
-                onToggleRecording = { viewModel.toggleRecording() },
+                onToggleRecording = {
+                    if (isRecording) {
+                        viewModel.toggleRecording()
+                    } else {
+                        viewModel.requestPreRecordingCheck()
+                    }
+                },
                 allSurvivalPermissionsGranted = allSurvivalPermsOk,
                 onOpenPermissionsGuard = { showPermissionsGuardDialog = true },
                 onOpenAdvancedSettings = { showAdvancedSettingsDialog = true },
@@ -589,6 +625,11 @@ fun MainAppScreen(
                             pendingSaveTrigger = true
                             viewModel.exportHolterReportPdf(context, openOrShare = false, prepareForSaveOnly = true)
                         },
+                        onExportEdf = {
+                            val suggested = viewModel.prepareEdfExport()
+                            saveEdfLauncher.launch(suggested)
+                        },
+                        sleepSummary = sleepSummary,
                         onExportSnapshotPdf = { snap -> viewModel.exportSnapshotPdf(context, snap, openOrShare = true) },
                         onSaveSnapshotPdf = { snap ->
                             pendingSaveTrigger = true
@@ -642,6 +683,12 @@ fun MainAppScreen(
                         onDeleteSession = { session ->
                             viewModel.deleteSession(session.sessionId)
                         },
+                        onExportSessionEdf = { session ->
+                            val suggested = viewModel.prepareEdfExport(session)
+                            saveEdfLauncher.launch(suggested)
+                        },
+                        longTermTrends = longTermTrends,
+                        onSelectTrendGrouping = { grouping -> viewModel.setTrendGrouping(grouping) },
                         lastExportFolder = lastHolterExportFolder,
                         onExportCurrentFolder = { viewModel.exportCurrentHolterFolder() },
                         onBack = null
@@ -650,12 +697,19 @@ fun MainAppScreen(
                 AppTab.HRV -> {
                     HrvView(
                         hrvResult = hrvResult,
+                        liveHeartRateBpm = heartRate,
+                        liveBreathingHrv = liveBreathingHrv,
                         onBack = { viewModel.selectTab(AppTab.PERIODIC) }
                     )
                 }
                 AppTab.ACTIVITY -> {
                     ActivityView(
                         activityData = activityData,
+                        hrrState = hrrState,
+                        liveHeartRateBpm = heartRate,
+                        onStartHrrExercise = { viewModel.startHrrExercise() },
+                        onStartHrrRecovery = { viewModel.startHrrRecovery() },
+                        onResetHrr = { viewModel.resetHrr() },
                         onBack = { viewModel.selectTab(AppTab.PERIODIC) }
                     )
                 }

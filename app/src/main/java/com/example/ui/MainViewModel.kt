@@ -19,15 +19,28 @@ import com.example.data.EcgRepository
 import com.example.data.FalsePositiveMarkEntity
 import com.example.data.BeatRecordEntity
 import com.example.data.GapRecordEntity
+import com.example.data.EdfExporter
 import com.example.data.HolterChunkCodec
 import com.example.data.HolterDataExporter
 import com.example.data.RecordingSessionEntity
 import com.example.data.SymptomEntryEntity
 import com.example.dsp.ActivityProcessor
 import com.example.dsp.BeatClassifier
+import com.example.dsp.GuidedBreathingEngine
+import com.example.dsp.HeartRateRecoveryTracker
 import com.example.dsp.HolterReportBuilder
+import com.example.dsp.HrrStage
+import com.example.dsp.HrrState
 import com.example.dsp.HrvCalculator
+import com.example.dsp.LiveBreathingHrvStats
+import com.example.dsp.LongTermTrendsCalculator
+import com.example.dsp.LongTermTrendsSummary
+import com.example.dsp.PreRecordingCheckResult
+import com.example.dsp.PreRecordingSignalCheck
 import com.example.dsp.QrsDetector
+import com.example.dsp.SleepSummary
+import com.example.dsp.SleepSummaryAnalyzer
+import com.example.dsp.TrendGrouping
 import com.example.dsp.WaveAnalyzer
 import com.example.model.ArrhythmiaSnapshot
 import com.example.model.BeatAnnotation
@@ -226,6 +239,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _activityData = MutableStateFlow<PhysicalActivityData?>(null)
     val activityData: StateFlow<PhysicalActivityData?> = _activityData.asStateFlow()
 
+    // ---- v1.8.1 Feature State ----
+    private val _trendGrouping = MutableStateFlow(TrendGrouping.DAY)
+    val trendGrouping: StateFlow<TrendGrouping> = _trendGrouping.asStateFlow()
+
+    private val _longTermTrends = MutableStateFlow(
+        LongTermTrendsSummary(TrendGrouping.DAY, emptyList(), 0, 0, 0f, 0, 0)
+    )
+    val longTermTrends: StateFlow<LongTermTrendsSummary> = _longTermTrends.asStateFlow()
+
+    private val _liveBreathingHrv = MutableStateFlow(LiveBreathingHrvStats(0f, 0, 0, 0))
+    val liveBreathingHrv: StateFlow<LiveBreathingHrvStats> = _liveBreathingHrv.asStateFlow()
+
+    private val _hrrState = MutableStateFlow(HrrState())
+    val hrrState: StateFlow<HrrState> = _hrrState.asStateFlow()
+
+    private val _sleepSummary = MutableStateFlow<SleepSummary?>(null)
+    val sleepSummary: StateFlow<SleepSummary?> = _sleepSummary.asStateFlow()
+
+    private val _preRecordingCheck = MutableStateFlow<PreRecordingCheckResult?>(null)
+    val preRecordingCheck: StateFlow<PreRecordingCheckResult?> = _preRecordingCheck.asStateFlow()
+
+    private var pendingEdfSession: RecordingSessionEntity? = null
+
     val analysisSourceMode = MutableStateFlow(AnalysisSourceMode.CURRENT_SESSION)
     private var loadedSavedSession: RecordingSessionEntity? = null
 
@@ -282,7 +318,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // Recompute long-term trends whenever saved sessions list changes
+        viewModelScope.launch(Dispatchers.Default + vmExceptionHandler) {
+            savedSessions.collect { sessions ->
+                _longTermTrends.value = LongTermTrendsCalculator.compute(sessions, _trendGrouping.value)
+            }
+        }
+
         startCurrentSessionRefreshLoop()
+        startHrrTickerLoop()
     }
 
     /**
@@ -330,6 +374,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val timesArray = cls.annotations.map { it.timestampMs }.toLongArray()
         val ampArray = cls.annotations.map { it.rAmplitudeMv }.toFloatArray()
         val hrv = HrvCalculator.calculate(rrArray, timesArray, ampArray)
+        val recentHrInts = PolarH10BleService.liveHrHistory.value.takeLast(30).map { it.second }
+        _liveBreathingHrv.value = GuidedBreathingEngine.computeLiveHrv(rrArray, recentHrInts)
 
         val marks = _falsePositives.value
         val filtered = filterFalsePositives(
@@ -416,6 +462,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             signalQuality = cls.signalQuality,
             symptoms = _symptoms.value
         )
+        val accForSleep = SleepSummaryAnalyzer.PositionAccumulator().apply { add(accSnap) }
+        _holterReport.value?.let { rep ->
+            _sleepSummary.value = SleepSummaryAnalyzer.build(rep, accForSleep)
+        }
     }
 
     private data class FilteredAnalysis(
@@ -985,6 +1035,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             val dur = if (_detailViewState.value.isSixRowMode) 60f else _detailViewState.value.windowDurationSeconds
             updateVisibleWindow(center, dur)
+
+            _holterReport.value?.let { rep ->
+                val acc = SleepSummaryAnalyzer.PositionAccumulator()
+                ecgRepository.forEachAccChunk(session.sessionId) { _, chunk ->
+                    acc.add(chunk)
+                }
+                _sleepSummary.value = SleepSummaryAnalyzer.build(rep, acc)
+            }
         }
     }
 
@@ -1760,6 +1818,113 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 Log.e(TAG, "Holter folder export failed safely: ${e.message}", e)
                 _pdfExportStatus.value = "Holter export failed: ${e.localizedMessage ?: "Unknown error"}"
+            }
+        }
+    }
+
+    // ---- v1.8.1 Feature Actions ----
+
+    fun setTrendGrouping(grouping: TrendGrouping) {
+        _trendGrouping.value = grouping
+        _longTermTrends.value = LongTermTrendsCalculator.compute(savedSessions.value, grouping)
+    }
+
+    fun requestPreRecordingCheck() {
+        val live = PolarH10BleService.getLiveEcgSnapshot(maxSamples = 520)
+        val samplesMv = FloatArray(live.size) { live[it].filteredMv }
+        val connected = connectionState.value is BleConnectionState.Connected
+        _preRecordingCheck.value = PreRecordingSignalCheck.evaluate(
+            recentSamplesMv = samplesMv,
+            sampleRateHz = 130f,
+            isConnected = connected,
+            bleContactDetected = bleSkinContactStatus.value,
+            heartRateBpm = currentHeartRate.value
+        )
+    }
+
+    fun dismissPreRecordingCheck() {
+        _preRecordingCheck.value = null
+    }
+
+    fun confirmStartRecordingFromCheck() {
+        _preRecordingCheck.value = null
+        analysisSourceMode.value = AnalysisSourceMode.CURRENT_SESSION
+        PolarH10BleService.sendCommand(getApplication(), PolarH10BleService.ACTION_START_RECORDING)
+    }
+
+    fun startHrrExercise() {
+        _hrrState.value = HeartRateRecoveryTracker.startExercise(System.currentTimeMillis(), currentHeartRate.value)
+    }
+
+    fun startHrrRecovery() {
+        _hrrState.value = HeartRateRecoveryTracker.startRecovery(_hrrState.value, System.currentTimeMillis(), currentHeartRate.value)
+    }
+
+    fun resetHrr() {
+        _hrrState.value = HeartRateRecoveryTracker.reset()
+    }
+
+    private fun startHrrTickerLoop() {
+        viewModelScope.launch(Dispatchers.Default + vmExceptionHandler) {
+            while (isActive) {
+                delay(1000L)
+                val st = _hrrState.value
+                if (st.stage == HrrStage.EXERCISING || st.stage == HrrStage.RECOVERING) {
+                    _hrrState.value = HeartRateRecoveryTracker.onHeartRateTick(
+                        state = st,
+                        nowMs = System.currentTimeMillis(),
+                        hrBpm = currentHeartRate.value
+                    )
+                }
+            }
+        }
+    }
+
+    fun prepareEdfExport(session: RecordingSessionEntity? = null): String {
+        val target = session
+            ?: loadedSavedSession
+            ?: savedSessions.value.firstOrNull { it.sessionId == PolarH10BleService.activeSessionId.value }
+        pendingEdfSession = target
+        val ts = target?.startTimestampMs ?: System.currentTimeMillis()
+        val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date(ts))
+        return "PolarH10_ECG_${stamp}.edf"
+    }
+
+    fun exportPendingEdfToUri(context: Context, destinationUri: Uri) {
+        val targetSession = pendingEdfSession
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            try {
+                val out = context.contentResolver.openOutputStream(destinationUri)
+                    ?: run {
+                        _pdfExportStatus.value = "EDF export failed: unable to open file"
+                        return@launch
+                    }
+                val result = out.use { stream ->
+                    if (targetSession != null) {
+                        EdfExporter.exportSessionFromRepository(stream, ecgRepository, targetSession)
+                    } else {
+                        val live = PolarH10BleService.getLiveEcgSnapshot()
+                        if (live.isEmpty()) {
+                            null
+                        } else {
+                            EdfExporter.writeSamples(
+                                out = stream,
+                                samples = live,
+                                sessionTitle = "LiveSession",
+                                startTimestampMs = live.first().timestampMs,
+                                sampleRateHz = EdfExporter.DEFAULT_SAMPLE_RATE_HZ
+                            )
+                        }
+                    }
+                }
+                if (result == null) {
+                    _pdfExportStatus.value = "No ECG samples available to export yet"
+                } else {
+                    _pdfExportStatus.value = "Exported EDF (${result.durationSeconds}s, ${result.samplesWritten} samples)"
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "EDF export failed: ${e.message}", e)
+                _pdfExportStatus.value = "EDF export error: ${e.localizedMessage ?: "Unknown error"}"
             }
         }
     }

@@ -48,11 +48,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.dsp.SleepSummary
 import com.example.model.ArrhythmiaSnapshot
 import com.example.model.HolterReportSummary
 import com.example.model.SymptomEntry
 import com.example.ui.components.ArrhythmiaSnapshotInspectorDialog
 import com.example.ui.components.HeartRateTrendChart
+import com.example.ui.components.SleepSummaryCard
 import com.example.ui.components.StSegmentChart
 import com.example.ui.components.SymptomEditorDialog
 import com.example.ui.components.SymptomRowCard
@@ -72,6 +74,8 @@ fun HolterReportView(
     onRebuildReport: () -> Unit,
     onExportFullHolterPdf: () -> Unit,
     onSaveFullHolterPdf: () -> Unit,
+    onExportEdf: () -> Unit = {},
+    sleepSummary: SleepSummary? = null,
     onExportSnapshotPdf: (ArrhythmiaSnapshot) -> Unit,
     onSaveSnapshotPdf: (ArrhythmiaSnapshot) -> Unit,
     onInspectFullStrip: (ArrhythmiaSnapshot) -> Unit,
@@ -243,6 +247,21 @@ fun HolterReportView(
             }
         }
 
+        // EDF Export Action (opens in EDFbrowser & external ECG software)
+        OutlinedButton(
+            onClick = onExportEdf,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MedicalTeal),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("btn_export_holter_edf")
+        ) {
+            Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Export ECG as EDF (.edf)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+
         if (report == null || report.totalBeats == 0) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -398,6 +417,11 @@ fun HolterReportView(
                 ReportKvRow("Longest RR / Pause", if (report.longestPauseMs > 0f) String.format(Locale.US, "%.2f s", report.longestPauseMs / 1000f) else "-")
                 ReportKvRow("Severe Bradycardia (<=40 bpm)", "${report.bradycardiaEpisodes} episode(s)")
             }
+        }
+
+        // 2b. Overnight / Rest Sleep Summary Card (v1.8.1)
+        if (sleepSummary != null) {
+            SleepSummaryCard(summary = sleepSummary)
         }
 
         Card(

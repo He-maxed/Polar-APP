@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,6 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.RecordingSessionEntity
 import com.example.data.RecordingSessionStatus
+import com.example.dsp.LongTermTrendsSummary
+import com.example.dsp.TrendGrouping
+import com.example.ui.components.LongTermTrendsCard
 import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalOrange
 import com.example.ui.theme.MedicalRed
@@ -62,6 +66,9 @@ fun SavedSessionsView(
     onSelectSession: (RecordingSessionEntity) -> Unit,
     onOpenHolterReport: (RecordingSessionEntity) -> Unit = {},
     onDeleteSession: (RecordingSessionEntity) -> Unit = {},
+    onExportSessionEdf: (RecordingSessionEntity) -> Unit = {},
+    longTermTrends: LongTermTrendsSummary? = null,
+    onSelectTrendGrouping: (TrendGrouping) -> Unit = {},
     lastExportFolder: String? = null,
     onExportCurrentFolder: () -> Unit = {},
     onBack: (() -> Unit)? = null,
@@ -213,11 +220,20 @@ fun SavedSessionsView(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (longTermTrends != null) {
+                    item(key = "long_term_trends_header") {
+                        LongTermTrendsCard(
+                            summary = longTermTrends,
+                            onSelectGrouping = onSelectTrendGrouping
+                        )
+                    }
+                }
                 items(sessions) { session ->
                     SessionRowItem(
                         session = session,
                         onClick = { onSelectSession(session) },
                         onOpenReport = { onOpenHolterReport(session) },
+                        onExportEdf = { onExportSessionEdf(session) },
                         onDelete = { sessionToDelete = session }
                     )
                 }
@@ -231,6 +247,7 @@ private fun SessionRowItem(
     session: RecordingSessionEntity,
     onClick: () -> Unit,
     onOpenReport: () -> Unit,
+    onExportEdf: () -> Unit,
     onDelete: () -> Unit
 ) {
     val sdf = SimpleDateFormat("MMM dd, yyyy - HH:mm:ss", Locale.getDefault())
@@ -309,6 +326,17 @@ private fun SessionRowItem(
                         contentDescription = "Open Holter Report",
                         tint = MedicalTeal,
                         modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onExportEdf,
+                    modifier = Modifier.testTag("btn_edf_session_${session.sessionId}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SaveAlt,
+                        contentDescription = "Export session as EDF",
+                        tint = MedicalTeal,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 IconButton(

@@ -40,7 +40,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.dsp.LiveBreathingHrvStats
 import com.example.model.HrvResult
+import com.example.ui.components.GuidedBreathingCard
 import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalGreen
 import com.example.ui.theme.MedicalTeal
@@ -51,6 +53,8 @@ import java.util.Locale
 @Composable
 fun HrvView(
     hrvResult: HrvResult?,
+    liveHeartRateBpm: Int = 0,
+    liveBreathingHrv: LiveBreathingHrvStats = LiveBreathingHrvStats(0f, 0, 0, 0),
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -99,6 +103,13 @@ fun HrvView(
                 color = clinicalColors().textPrimary
             )
         }
+
+        // Guided Breathing with Live HRV (v1.8.1)
+        GuidedBreathingCard(
+            liveHeartRateBpm = liveHeartRateBpm,
+            liveHrvStats = liveBreathingHrv
+        )
+
         // HRV Card (Screenshot 7)
         Card(
             modifier = Modifier.fillMaxWidth(),

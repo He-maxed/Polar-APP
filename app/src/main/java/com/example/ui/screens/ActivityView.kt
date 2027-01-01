@@ -41,7 +41,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.dsp.HrrState
 import com.example.model.PhysicalActivityData
+import com.example.ui.components.HeartRateRecoveryCard
 import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalBlue
 import com.example.ui.theme.MedicalRed
@@ -52,6 +54,11 @@ import java.util.Locale
 @Composable
 fun ActivityView(
     activityData: PhysicalActivityData?,
+    hrrState: HrrState = HrrState(),
+    liveHeartRateBpm: Int = 0,
+    onStartHrrExercise: () -> Unit = {},
+    onStartHrrRecovery: () -> Unit = {},
+    onResetHrr: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -97,6 +104,16 @@ fun ActivityView(
                 color = clinicalColors().textPrimary
             )
         }
+
+        // Heart Rate Recovery Test (v1.8.1)
+        HeartRateRecoveryCard(
+            state = hrrState,
+            liveHeartRateBpm = liveHeartRateBpm,
+            onStartExercise = onStartHrrExercise,
+            onStartRecovery = onStartHrrRecovery,
+            onReset = onResetHrr
+        )
+
         // Physical Activity Card
         Card(
             modifier = Modifier.fillMaxWidth(),

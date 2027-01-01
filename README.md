@@ -15,6 +15,11 @@ Features real-time BLE streaming, 24/7 Holter recording, extrasystole detection 
 
 ## Version Notes
 
+- **v1.5**
+  - **Live-hardware reconnect fix** — increased post-disconnect BLE settle delay to 2.5 s so Android finishes closing the old GATT link before reconnecting (fixes status `257`/`133` connect-then-disconnect drops).
+  - **Stale PMD stream cleanup** — when the H10 returns `ERROR_ALREADY_IN_STATE`, explicitly send `STOP_MEASUREMENT(ECG)`, settle 350 ms, and retry the stream once in the same job (fixes ECG silence when another phone/app holds the PMD stream).
+  - Properly rethrow coroutine cancellation instead of logging it as an ECG/ACC stream error.
+
 - **v1.4**
   - **Stale-callback and reconnect-loop guards** — generation-based `ConnectionSessionGuard` rejects late `deviceConnected`/`deviceDisconnected` callbacks from superseded sessions, plus a 450 ms reconnect settle delay and single-flight recovery watchdog.
   - **Single PMD streaming master** — Polar ECG streaming starts strictly before ACC (deferred until the first real ECG frame), with gentle retry backoff for slow PMD negotiation when another app/phone shares the H10; stale PMD state errors no longer trigger a default-settings retry storm.

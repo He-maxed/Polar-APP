@@ -6,6 +6,7 @@ import com.example.dsp.EcgFilter
 import com.example.model.AccSample
 import com.polar.androidcommunications.api.ble.exceptions.BleControlPointCommandError
 import com.polar.androidcommunications.api.ble.model.gatt.client.pmd.PmdControlPointResponse
+import com.polar.androidcommunications.api.ble.model.gatt.client.pmd.PmdMeasurementType
 import com.example.model.EcgSample
 import com.polar.sdk.api.PolarBleApi
 import com.polar.sdk.api.PolarBleApiCallback
@@ -117,6 +118,8 @@ class PolarBleSdkWrapper(private val context: Context) {
     private var accStartedForDevice: String? = null
     @Volatile
     private var lastNativeFallbackWallMs: Long = 0L
+    @Volatile
+    private var lastStalePmdCleanupWallMs: Long = 0L
     private var reconnectAttempt: Int = 0
 
     private val prefs by lazy {
@@ -659,37 +662,60 @@ class PolarBleSdkWrapper(private val context: Context) {
         if (!sessionGuard.isConnectedTo(deviceId, gen)) return
         ecgJob?.cancel()
         ecgJob = scope.launch {
-            try {
-                val available = try {
-                    api.requestStreamSettings(deviceId, PolarBleApi.PolarDeviceDataType.ECG)
-                } catch (e: Exception) {
-                    Log.w(TAG, "requestStreamSettings(ECG) unavailable, using defaults: ${e.message}")
-                    null
-                }
-                val sensorSetting = selectEcgSetting(available)
-                Log.i(TAG, "Starting ECG stream with settings: ${sensorSetting.settings}")
-                api.startEcgStreaming(deviceId, sensorSetting).collect { polarEcgData ->
-                    if (!sessionGuard.isConnectedTo(deviceId, gen)) return@collect
-                    handlePolarEcgData(polarEcgData, deviceId, gen)
-                }
+            collectEcgStream(deviceId, gen)
+        }
+    }
+
+    private suspend fun collectEcgStream(deviceId: String, gen: Long) {
+        try {
+            val available = try {
+                api.requestStreamSettings(deviceId, PolarBleApi.PolarDeviceDataType.ECG)
             } catch (e: Exception) {
-                Log.e(TAG, "Polar ECG streaming error: ${e.localizedMessage}", e)
-                if (isStalePmdStreamError(e)) {
-                    Log.w(TAG, "Stale PMD stream state on $deviceId; letting the stream watchdog retry after settle")
-                    watchdogPolicy.onEcgStartFailed(System.currentTimeMillis())
-                    return@launch
-                }
-                if (sessionGuard.isConnectedTo(deviceId, gen)) {
+                Log.w(TAG, "requestStreamSettings(ECG) unavailable, using defaults: ${e.message}")
+                null
+            }
+            val sensorSetting = selectEcgSetting(available)
+            Log.i(TAG, "Starting ECG stream with settings: ${sensorSetting.settings}")
+            api.startEcgStreaming(deviceId, sensorSetting).collect { polarEcgData ->
+                if (!sessionGuard.isConnectedTo(deviceId, gen)) return@collect
+                handlePolarEcgData(polarEcgData, deviceId, gen)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Polar ECG streaming error: ${e.localizedMessage}", e)
+            val now = System.currentTimeMillis()
+            if (isStalePmdStreamError(e)) {
+                // H10 PMD still has an active measurement (previous session or another
+                // connected phone). Explicitly send STOP_MEASUREMENT, settle, then retry once
+                // inside this same job instead of waiting for a 10s watchdog cycle.
+                if (now - lastStalePmdCleanupWallMs > 4_000L) {
+                    lastStalePmdCleanupWallMs = now
                     try {
-                        val defaultSetting = PolarSensorSetting(buildDefaultEcgSettingsMap())
-                        api.startEcgStreaming(deviceId, defaultSetting).collect { polarEcgData ->
-                            if (!sessionGuard.isConnectedTo(deviceId, gen)) return@collect
-                            handlePolarEcgData(polarEcgData, deviceId, gen)
-                        }
-                    } catch (fallbackError: Exception) {
-                        Log.e(TAG, "Fallback ECG streaming failed: ${fallbackError.localizedMessage}", fallbackError)
-                        watchdogPolicy.onEcgStartFailed(System.currentTimeMillis())
+                        Log.w(TAG, "Clearing stale PMD ECG measurement on $deviceId before retry")
+                        api.stopStreaming(deviceId, PmdMeasurementType.ECG)
+                        delay(350L)
+                    } catch (stopError: Exception) {
+                        Log.w(TAG, "PMD stop ECG ignored safely: ${stopError.message}")
                     }
+                    if (sessionGuard.isConnectedTo(deviceId, gen)) {
+                        collectEcgStream(deviceId, gen)
+                    }
+                } else {
+                    watchdogPolicy.onEcgStartFailed(now)
+                }
+                return
+            }
+            if (sessionGuard.isConnectedTo(deviceId, gen)) {
+                try {
+                    val defaultSetting = PolarSensorSetting(buildDefaultEcgSettingsMap())
+                    api.startEcgStreaming(deviceId, defaultSetting).collect { polarEcgData ->
+                        if (!sessionGuard.isConnectedTo(deviceId, gen)) return@collect
+                        handlePolarEcgData(polarEcgData, deviceId, gen)
+                    }
+                } catch (fallbackError: Exception) {
+                    Log.e(TAG, "Fallback ECG streaming failed: ${fallbackError.localizedMessage}", fallbackError)
+                    watchdogPolicy.onEcgStartFailed(System.currentTimeMillis())
                 }
             }
         }
@@ -715,6 +741,8 @@ class PolarBleSdkWrapper(private val context: Context) {
                     if (!sessionGuard.isConnectedTo(deviceId, gen)) return@collect
                     handlePolarAccData(accData, gen)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Polar ACC streaming unavailable: ${e.localizedMessage}")
             }

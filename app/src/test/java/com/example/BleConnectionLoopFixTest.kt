@@ -44,8 +44,8 @@ class BleConnectionLoopFixTest {
         val lateConnGen = guard.onDeviceConnected("A1B2C3D4")
         assertEquals("Late deviceConnected after manual disconnect must be rejected", -1L, lateConnGen)
 
-        assertEquals(350L, guard.requiredReconnectSettleDelayMs(nowMs = 10_150L))
-        assertEquals(0L, guard.requiredReconnectSettleDelayMs(nowMs = 10_600L))
+        assertEquals(1_550L, guard.requiredReconnectSettleDelayMs(nowMs = 11_000L))
+        assertEquals(0L, guard.requiredReconnectSettleDelayMs(nowMs = 12_600L))
     }
 
     @Test

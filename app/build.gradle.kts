@@ -15,10 +15,10 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.polarecg.h10med"
-    minSdk = 24
+    minSdk = 26
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.2"
+    versionCode = 7
+    versionName = "1.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

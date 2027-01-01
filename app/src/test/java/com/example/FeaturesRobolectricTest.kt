@@ -14,8 +14,10 @@ import com.example.model.EcgSample
 import com.example.ui.components.EcgTimeScale
 import com.example.ui.components.EcgVoltageScale
 import kotlinx.coroutines.runBlocking
+import com.polar.sdk.api.model.PolarSensorSetting
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -167,6 +169,38 @@ class FeaturesRobolectricTest {
         assertTrue(state is BleConnectionState.Disconnected || state is BleConnectionState.Error)
         assertEquals(0, wrapper.batteryLevel.value)
         assertEquals(0, wrapper.currentHeartRate.value)
+        wrapper.cleanup()
+    }
+
+    @Test
+    fun testSdkWrapperSelectsSingleConcreteEcgSetting() {
+        val available = PolarSensorSetting(
+            mapOf(
+                PolarSensorSetting.SettingType.SAMPLE_RATE to 130,
+                PolarSensorSetting.SettingType.RESOLUTION to 14,
+                PolarSensorSetting.SettingType.CHANNELS to 1,
+                PolarSensorSetting.SettingType.RANGE to 8
+            )
+        )
+        @Suppress("UNCHECKED_CAST")
+        val mutable = available.settings as MutableMap<PolarSensorSetting.SettingType, Set<Int>>
+        mutable[PolarSensorSetting.SettingType.SAMPLE_RATE] = setOf(130, 200)
+        mutable[PolarSensorSetting.SettingType.RESOLUTION] = setOf(14, 16)
+
+        val chosen = PolarBleSdkWrapper.selectEcgSetting(available)
+        assertEquals(setOf(130), chosen.settings[PolarSensorSetting.SettingType.SAMPLE_RATE])
+        assertEquals(setOf(14), chosen.settings[PolarSensorSetting.SettingType.RESOLUTION])
+        assertEquals(setOf(1), chosen.settings[PolarSensorSetting.SettingType.CHANNELS])
+        assertFalse(chosen.settings.containsKey(PolarSensorSetting.SettingType.RANGE))
+    }
+
+    @Test
+    fun testSdkWrapperAutoReconnectToggleStopsDiscovery() {
+        val wrapper = PolarBleSdkWrapper(context)
+        wrapper.startDiscovery(autoRetryOnTimeout = false)
+        wrapper.setAutoReconnectEnabled(false)
+        assertTrue(wrapper.connectionState.value is BleConnectionState.Disconnected)
+        assertFalse(wrapper.isUserDisconnected)
         wrapper.cleanup()
     }
 

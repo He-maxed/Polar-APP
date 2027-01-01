@@ -154,6 +154,7 @@ class PolarH10BleService : Service() {
     private var everConnectedThisSession = false
     @Volatile private var wantConnection = false
     @Volatile private var nativeFallbackActive = false
+    @Volatile private var lastDriverHandoffWallMs = 0L
     private var driverHandoffJob: Job? = null
     private var healthAlertJob: Job? = null
     private var ecgLivenessJob: Job? = null
@@ -176,55 +177,86 @@ class PolarH10BleService : Service() {
         polarSdkWrapper.onSdkDiscoveryFallbackNeeded = {
             val sdkState = polarSdkWrapper.connectionState.value
             val nativeState = bleManager.connectionState.value
-            if (wantConnection && BleDriverCoordinator.shouldLaunchNativeFallback(sdkState, nativeState)) {
+            val now = System.currentTimeMillis()
+            if (wantConnection &&
+                BleDriverCoordinator.shouldLaunchNativeFallback(sdkState, nativeState) &&
+                now - lastDriverHandoffWallMs > 15_000L
+            ) {
                 Log.i(TAG, "Polar SDK discovery exhausted; handing off exclusively to native BLE fallback")
                 BleDiagnosticsLog.append("SVC", "Handoff SDK -> Native GATT fallback")
+                lastDriverHandoffWallMs = now
                 nativeFallbackActive = true
+                polarSdkWrapper.setAutoReconnectEnabled(false)
                 bleManager.startScan(autoRescan = false)
                 true
             } else {
+                Log.d(TAG, "Skipping native BLE fallback (sdk=$sdkState native=$nativeState)")
                 BleDiagnosticsLog.append("SVC", "Fallback skipped (want=$wantConnection sdk=$sdkState native=$nativeState)")
                 false
             }
         }
 
-        // Strict mutual exclusion: cancel the other driver as soon as one starts connecting or connects
+        // Strict mutual exclusion: cancel the other driver as soon as one starts connecting or connects.
+        // Running SDK + native GATT against the same Polar H10 causes PMD/notification contention and disconnects.
         scope.launch {
             polarSdkWrapper.connectionState.collect { state ->
                 if (BleDriverCoordinator.shouldCancelNative(state)) {
                     nativeFallbackActive = false
                     driverHandoffJob?.cancel()
                     bleManager.cancelForExternalDriver()
+                    val nativeState = bleManager.connectionState.value
+                    if (nativeState !is BleConnectionState.Disconnected) {
+                        Log.i(TAG, "SDK ${state::class.simpleName}; stopping native fallback driver")
+                        bleManager.stopScan()
+                        bleManager.disconnect()
+                    }
                 }
             }
         }
         scope.launch {
             bleManager.connectionState.collect { state ->
-                if (BleDriverCoordinator.shouldCancelSdk(state)) {
-                    driverHandoffJob?.cancel()
-                    polarSdkWrapper.cancelForExternalDriver()
-                } else if (nativeFallbackActive &&
-                    wantConnection &&
-                    (state is BleConnectionState.Disconnected || state is BleConnectionState.Error) &&
-                    polarSdkWrapper.connectionState.value !is BleConnectionState.Connected &&
-                    polarSdkWrapper.connectionState.value !is BleConnectionState.Connecting &&
-                    polarSdkWrapper.connectionState.value !is BleConnectionState.Scanning
-                ) {
-                    nativeFallbackActive = false
-                    driverHandoffJob?.cancel()
-                    driverHandoffJob = scope.launch {
-                        delay(2_500L)
-                        if (wantConnection &&
-                            hasBluetoothPermissions() &&
-                            BleDriverCoordinator.shouldLaunchNativeFallback(
-                                polarSdkWrapper.connectionState.value,
-                                bleManager.connectionState.value
-                            )
-                        ) {
-                            Log.i(TAG, "Native fallback finished without connecting; resuming primary Polar SDK discovery")
-                            polarSdkWrapper.startDiscovery(autoRetryOnTimeout = true)
+                when (state) {
+                    is BleConnectionState.Connected -> {
+                        val sdkState = polarSdkWrapper.connectionState.value
+                        if (sdkState is BleConnectionState.Connected || sdkState is BleConnectionState.Connecting) {
+                            Log.w(TAG, "Native connected while SDK is ${sdkState::class.simpleName}; dropping native to prevent conflict")
+                            nativeFallbackActive = false
+                            bleManager.disconnect()
+                        } else {
+                            Log.i(TAG, "Native connected; stopping the SDK driver to prevent dual-connection conflict")
+                            polarSdkWrapper.cancelForExternalDriver()
                         }
                     }
+                    is BleConnectionState.Disconnected, is BleConnectionState.Error -> {
+                        // Hand ownership back to the official SDK only after a settle delay so the
+                        // two drivers never ping-pong connection ownership.
+                        if (nativeFallbackActive) {
+                            nativeFallbackActive = false
+                            driverHandoffJob?.cancel()
+                            driverHandoffJob = scope.launch {
+                                delay(2_500L)
+                                if (wantConnection &&
+                                    BleDriverCoordinator.shouldLaunchNativeFallback(
+                                        polarSdkWrapper.connectionState.value,
+                                        bleManager.connectionState.value
+                                    ) &&
+                                    !polarSdkWrapper.isUserDisconnected &&
+                                    hasBluetoothPermissions()
+                                ) {
+                                    Log.i(TAG, "Native fallback ended; handing connection ownership back to Polar SDK")
+                                    BleDiagnosticsLog.append("SVC", "Handoff Native -> Polar SDK")
+                                    lastDriverHandoffWallMs = System.currentTimeMillis()
+                                    bleManager.stopScan()
+                                    polarSdkWrapper.startDiscovery(autoRetryOnTimeout = true)
+                                }
+                            }
+                        }
+                    }
+                    is BleConnectionState.Connecting -> {
+                        driverHandoffJob?.cancel()
+                        polarSdkWrapper.cancelForExternalDriver()
+                    }
+                    else -> Unit
                 }
             }
         }
@@ -422,6 +454,7 @@ class PolarH10BleService : Service() {
         driverHandoffJob?.cancel()
         polarSdkWrapper.stopDiscovery()
         bleManager.stopScan()
+        bleManager.disconnect()
     }
 
     private fun disconnectInternal() {

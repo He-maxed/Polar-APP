@@ -166,7 +166,9 @@ class ConnectionSessionGuard {
     }
 
     companion object {
-        const val DEFAULT_RECONNECT_SETTLE_MS = 450L
+        // Android BLE + Polar H10 need ~2.5s after a GATT disconnect before the next
+        // connect succeeds reliably; faster reconnect attempts trigger status 257/133 drops.
+        const val DEFAULT_RECONNECT_SETTLE_MS = 2_500L
     }
 }
 

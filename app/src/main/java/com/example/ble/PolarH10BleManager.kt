@@ -95,6 +95,9 @@ class PolarH10BleManager(private val context: Context) {
     private var connectSettleJob: Job? = null
     private var pmdRetryJob: Job? = null
     private var gattCloseFallbackJob: Job? = null
+    private var mtuFallbackJob: Job? = null
+    @Volatile
+    private var lastDisconnectWallMs: Long = 0L
     private val liveFilter = EcgFilter.LiveFilter(fs = 130f, hpCutoffHz = 0.5f, lpCutoffHz = 40f)
     private val ecgClockAligner = PolarTimestampConverter.ClockAligner()
     @Volatile
@@ -244,8 +247,10 @@ class PolarH10BleManager(private val context: Context) {
         scanWatchdogJob?.cancel()
         pmdRetryJob?.cancel()
         gattCloseFallbackJob?.cancel()
+        mtuFallbackJob?.cancel()
         pmdStartRetryCount = 0
         firstEcgSampleSeenThisConnection = false
+        val connectGen = connectionGeneration.get()
         try {
             val name = try { device.name ?: "Polar H10" } catch (_: SecurityException) { "Polar H10" }
             connectedDeviceName = name
@@ -260,11 +265,45 @@ class PolarH10BleManager(private val context: Context) {
                     oldGatt.close()
                 } catch (_: Exception) {
                 }
+                lastDisconnectWallMs = System.currentTimeMillis()
             }
-            bluetoothGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            val elapsedSinceDisconnect = System.currentTimeMillis() - lastDisconnectWallMs
+            if (lastDisconnectWallMs > 0L && elapsedSinceDisconnect in 0 until 350L) {
+                val waitMs = 350L - elapsedSinceDisconnect
+                connectSettleJob?.cancel()
+                connectSettleJob = scope.launch {
+                    kotlinx.coroutines.delay(waitMs)
+                    if (connectionGeneration.get() == connectGen && !userInitiatedDisconnect) {
+                        openGattSafely(device)
+                    }
+                }
+            } else {
+                openGattSafely(device)
+            }
         } catch (se: SecurityException) {
             _connectionState.value = BleConnectionState.Error("Bluetooth Connect permission required.")
         } catch (e: Exception) {
+            _connectionState.value = BleConnectionState.Error("BLE connection error: ${e.localizedMessage}")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openGattSafely(device: BluetoothDevice) {
+        try {
+            BleDiagnosticsLog.append("GATT", "connectGatt(${device.address}, TRANSPORT_LE)")
+            val gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            if (gatt == null) {
+                Log.e(TAG, "connectGatt returned null for ${device.address}")
+                BleDiagnosticsLog.append("GATT-ERR", "connectGatt returned null for ${device.address}")
+                _connectionState.value = BleConnectionState.Error("Unable to open BLE GATT connection.")
+            } else {
+                bluetoothGatt = gatt
+            }
+        } catch (se: SecurityException) {
+            BleDiagnosticsLog.append("GATT-ERR", "connectGatt SecurityException: ${se.message}")
+            _connectionState.value = BleConnectionState.Error("Bluetooth Connect permission required.")
+        } catch (e: Exception) {
+            BleDiagnosticsLog.append("GATT-ERR", "connectGatt exception: ${e.message}")
             _connectionState.value = BleConnectionState.Error("BLE connection error: ${e.localizedMessage}")
         }
     }
@@ -318,6 +357,7 @@ class PolarH10BleManager(private val context: Context) {
             }
             if (newState == BluetoothProfile.STATE_CONNECTED && gatt != null) {
                 Log.d(TAG, "Connected to Polar GATT server. Requesting MTU = 512...")
+                BleDiagnosticsLog.append("GATT", "STATE_CONNECTED status=$status -> requestMtu(512)")
                 reconnectWatchdogJob?.cancel()
                 gattCloseFallbackJob?.cancel()
                 pmdStartRetryCount = 0
@@ -327,11 +367,29 @@ class PolarH10BleManager(private val context: Context) {
                 val mtuRequested = gatt.requestMtu(512)
                 if (!mtuRequested) {
                     Log.w(TAG, "requestMtu returned false, proceeding directly to service discovery")
+                    BleDiagnosticsLog.append("GATT", "requestMtu returned false -> discoverServices()")
                     gatt.discoverServices()
+                } else {
+                    val gen = connectionGeneration.get()
+                    mtuFallbackJob?.cancel()
+                    mtuFallbackJob = scope.launch {
+                        kotlinx.coroutines.delay(3000L)
+                        if (connectionGeneration.get() == gen &&
+                            bluetoothGatt === gatt &&
+                            !userInitiatedDisconnect
+                        ) {
+                            Log.w(TAG, "onMtuChanged timed out; falling back directly to discoverServices()")
+                            BleDiagnosticsLog.append("GATT", "onMtuChanged timeout -> discoverServices()")
+                            try { gatt.discoverServices() } catch (_: Exception) {}
+                        }
+                    }
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 Log.d(TAG, "Disconnected from Polar GATT server (status=$status, userInitiated=$userInitiatedDisconnect, keepRescan=$keepRescanningWhenMissing).")
+                BleDiagnosticsLog.append("GATT", "STATE_DISCONNECTED status=$status userInit=$userInitiatedDisconnect keepRescan=$keepRescanningWhenMissing")
+                lastDisconnectWallMs = System.currentTimeMillis()
                 gattCloseFallbackJob?.cancel()
+                mtuFallbackJob?.cancel()
                 pmdRetryJob?.cancel()
                 clearGattQueue()
                 try {
@@ -359,18 +417,24 @@ class PolarH10BleManager(private val context: Context) {
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(gatt: BluetoothGatt?, mtu: Int, status: Int) {
             if (gatt != null && gatt !== bluetoothGatt) return
+            mtuFallbackJob?.cancel()
             Log.d(TAG, "BLE MTU negotiation completed: mtu=$mtu, status=$status. Discovering services...")
+            BleDiagnosticsLog.append("GATT", "onMtuChanged mtu=$mtu status=$status")
             gatt?.discoverServices()
         }
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt?, status: Int) {
             if (gatt != null && gatt !== bluetoothGatt) return
+            mtuFallbackJob?.cancel()
             if (status != BluetoothGatt.GATT_SUCCESS || gatt == null) {
                 Log.e(TAG, "Service discovery failed with status $status")
+                BleDiagnosticsLog.append("GATT-ERR", "onServicesDiscovered failed status=$status -> closing GATT")
+                try { gatt?.disconnect() } catch (_: Exception) {}
                 return
             }
             Log.d(TAG, "Services discovered. Initializing Polar PMD & Standard services...")
+            BleDiagnosticsLog.append("GATT", "onServicesDiscovered OK (${gatt.services.size} services)")
             setupPolarGattPipeline(gatt)
         }
 
@@ -379,6 +443,7 @@ class PolarH10BleManager(private val context: Context) {
             descriptor: BluetoothGattDescriptor?,
             status: Int
         ) {
+            if (gatt != null && gatt !== bluetoothGatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 Log.w(TAG, "Descriptor write failed: ${descriptor?.uuid} status=$status")
             } else {
@@ -392,6 +457,7 @@ class PolarH10BleManager(private val context: Context) {
             characteristic: BluetoothGattCharacteristic?,
             status: Int
         ) {
+            if (gatt != null && gatt !== bluetoothGatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 Log.w(TAG, "Characteristic write failed: ${characteristic?.uuid} status=$status")
             } else {
@@ -406,6 +472,7 @@ class PolarH10BleManager(private val context: Context) {
             characteristic: BluetoothGattCharacteristic?,
             status: Int
         ) {
+            if (gatt != null && gatt !== bluetoothGatt) return
             if (status == BluetoothGatt.GATT_SUCCESS && characteristic != null) {
                 val value = characteristic.value ?: ByteArray(0)
                 handleCharacteristicRead(characteristic.uuid, value)
@@ -448,13 +515,23 @@ class PolarH10BleManager(private val context: Context) {
         val batService = gatt.getService(BATTERY_SERVICE_UUID)
         val batChar = batService?.getCharacteristic(BATTERY_LEVEL_CHAR)
 
+        if (pmdService == null || pmdControlChar == null || pmdDataChar == null) {
+            Log.w(TAG, "Polar PMD service/chars missing (stale GATT cache?); disconnecting cleanly")
+            BleDiagnosticsLog.append("GATT-ERR", "PMD service missing (pmd=${pmdService != null}, hr=${hrService != null}, bat=${batService != null})")
+            try { gatt.disconnect() } catch (_: Exception) {}
+            return
+        }
+
         // 1. Enable Indications/Notifications on PMD Control Point (for start/stop ACK responses)
         if (pmdControlChar != null) {
             enqueueGattOp {
                 gatt.setCharacteristicNotification(pmdControlChar, true)
                 val descriptor = pmdControlChar.getDescriptor(CCCD_UUID)
                 if (descriptor != null) {
-                    writeDescriptorVal(gatt, descriptor, BluetoothGattDescriptor.ENABLE_INDICATION_VALUE)
+                    if (!writeDescriptorVal(gatt, descriptor, BluetoothGattDescriptor.ENABLE_INDICATION_VALUE)) {
+                        Log.w(TAG, "Failed to initiate PMD CP CCCD write; advancing queue")
+                        onGattOpCompleted()
+                    }
                 } else {
                     onGattOpCompleted()
                 }
@@ -467,7 +544,10 @@ class PolarH10BleManager(private val context: Context) {
                 gatt.setCharacteristicNotification(pmdDataChar, true)
                 val descriptor = pmdDataChar.getDescriptor(CCCD_UUID)
                 if (descriptor != null) {
-                    writeDescriptorVal(gatt, descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                    if (!writeDescriptorVal(gatt, descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
+                        Log.w(TAG, "Failed to initiate PMD Data CCCD write; advancing queue")
+                        onGattOpCompleted()
+                    }
                 } else {
                     onGattOpCompleted()
                 }
@@ -484,7 +564,10 @@ class PolarH10BleManager(private val context: Context) {
                 val startEcgCmd = byteArrayOf(
                     0x02, 0x00, 0x00, 0x01, 0x82.toByte(), 0x00, 0x01, 0x01, 0x0E, 0x00
                 )
-                writeCharacteristicVal(gatt, pmdControlChar, startEcgCmd)
+                if (!writeCharacteristicVal(gatt, pmdControlChar, startEcgCmd)) {
+                    Log.w(TAG, "Failed to initiate START ECG write; advancing queue")
+                    onGattOpCompleted()
+                }
             }
         }
 
@@ -494,7 +577,10 @@ class PolarH10BleManager(private val context: Context) {
                 gatt.setCharacteristicNotification(hrChar, true)
                 val descriptor = hrChar.getDescriptor(CCCD_UUID)
                 if (descriptor != null) {
-                    writeDescriptorVal(gatt, descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                    if (!writeDescriptorVal(gatt, descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
+                        Log.w(TAG, "Failed to initiate HR CCCD write; advancing queue")
+                        onGattOpCompleted()
+                    }
                 } else {
                     onGattOpCompleted()
                 }
@@ -504,32 +590,45 @@ class PolarH10BleManager(private val context: Context) {
         // 5. Read Battery Level
         if (batChar != null) {
             enqueueGattOp {
-                gatt.readCharacteristic(batChar)
+                if (!gatt.readCharacteristic(batChar)) {
+                    Log.w(TAG, "Failed to initiate battery read; advancing queue")
+                    onGattOpCompleted()
+                }
             }
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun writeDescriptorVal(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, value: ByteArray) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeDescriptor(descriptor, value)
-        } else {
-            @Suppress("DEPRECATION")
-            descriptor.value = value
-            @Suppress("DEPRECATION")
-            gatt.writeDescriptor(descriptor)
+    private fun writeDescriptorVal(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, value: ByteArray): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeDescriptor(descriptor, value) == BluetoothGatt.GATT_SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                descriptor.value = value
+                @Suppress("DEPRECATION")
+                gatt.writeDescriptor(descriptor)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "writeDescriptor exception: ${e.message}")
+            false
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun writeCharacteristicVal(gatt: BluetoothGatt, char: BluetoothGattCharacteristic, value: ByteArray) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeCharacteristic(char, value, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-        } else {
-            @Suppress("DEPRECATION")
-            char.value = value
-            @Suppress("DEPRECATION")
-            gatt.writeCharacteristic(char)
+    private fun writeCharacteristicVal(gatt: BluetoothGatt, char: BluetoothGattCharacteristic, value: ByteArray): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeCharacteristic(char, value, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                char.value = value
+                @Suppress("DEPRECATION")
+                gatt.writeCharacteristic(char)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "writeCharacteristic exception: ${e.message}")
+            false
         }
     }
 
@@ -556,6 +655,7 @@ class PolarH10BleManager(private val context: Context) {
             val reqOpcode = data[1].toInt() and 0xFF
             val status = data[2].toInt() and 0xFF
             if (reqOpcode == 0x02) {
+                BleDiagnosticsLog.append("PMD-CP", "START_ECG response status=$status")
                 when (status) {
                     0 -> {
                         Log.i(TAG, "Polar H10 PMD ECG stream confirmed active by sensor.")
@@ -615,7 +715,9 @@ class PolarH10BleManager(private val context: Context) {
             ?.getCharacteristic(PMD_CONTROL_CHAR) ?: return
         enqueueGattOp {
             val stopEcgCmd = byteArrayOf(0x03, 0x00)
-            writeCharacteristicVal(targetGatt, pmdControl, stopEcgCmd)
+            if (!writeCharacteristicVal(targetGatt, pmdControl, stopEcgCmd)) {
+                onGattOpCompleted()
+            }
         }
         kotlinx.coroutines.delay(350L)
         if (connectionGeneration.get() != expectedGen ||
@@ -626,7 +728,9 @@ class PolarH10BleManager(private val context: Context) {
             val startEcgCmd = byteArrayOf(
                 0x02, 0x00, 0x00, 0x01, 0x82.toByte(), 0x00, 0x01, 0x01, 0x0E, 0x00
             )
-            writeCharacteristicVal(targetGatt, pmdControl, startEcgCmd)
+            if (!writeCharacteristicVal(targetGatt, pmdControl, startEcgCmd)) {
+                onGattOpCompleted()
+            }
         }
     }
 
@@ -708,11 +812,13 @@ class PolarH10BleManager(private val context: Context) {
     fun disconnect() {
         userInitiatedDisconnect = true
         keepRescanningWhenMissing = false
+        lastDisconnectWallMs = System.currentTimeMillis()
         connectionGeneration.incrementAndGet()
         reconnectWatchdogJob?.cancel()
         scanWatchdogJob?.cancel()
         connectSettleJob?.cancel()
         pmdRetryJob?.cancel()
+        mtuFallbackJob?.cancel()
         gattCloseFallbackJob?.cancel()
         stopScan()
         clearGattQueue()
@@ -752,6 +858,7 @@ class PolarH10BleManager(private val context: Context) {
         scanWatchdogJob?.cancel()
         connectSettleJob?.cancel()
         pmdRetryJob?.cancel()
+        mtuFallbackJob?.cancel()
         stopScan()
         if (bluetoothGatt != null && _connectionState.value !is BleConnectionState.Connected) {
             disconnect()

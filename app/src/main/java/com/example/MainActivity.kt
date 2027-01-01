@@ -225,6 +225,8 @@ fun MainAppScreen(
     val symptoms by viewModel.symptoms.collectAsState()
     val lastMarkedSymptom by viewModel.lastMarkedSymptom.collectAsState()
     val signalQuality by viewModel.signalQuality.collectAsState()
+    val isEcgDataFlowing by viewModel.isEcgDataFlowing.collectAsState()
+    val secondsSinceLastEcgSample by viewModel.secondsSinceLastEcgSample.collectAsState()
     val stHistory by viewModel.stHistory.collectAsState()
     val stEvents by viewModel.stEvents.collectAsState()
     val pdfExportStatus by viewModel.pdfExportStatus.collectAsState()
@@ -436,6 +438,9 @@ fun MainAppScreen(
                     rootKeepAliveState = RootKeepAliveManager.disableRootKeepAlive(context)
                 }
             },
+            onResetBleAndForgetDevice = {
+                viewModel.resetBleAndForgetDevice()
+            },
             onOpenAppSettings = {
                 context.openAppDetailsSettings()
             },
@@ -458,6 +463,7 @@ fun MainAppScreen(
                 onOpenPermissionsGuard = { showPermissionsGuardDialog = true },
                 onOpenAdvancedSettings = { showAdvancedSettingsDialog = true },
                 signalQuality = signalQuality,
+                isEcgDataFlowing = isEcgDataFlowing,
                 modifier = Modifier.statusBarsPadding()
             )
         },
@@ -498,6 +504,8 @@ fun MainAppScreen(
                         rhythmEvents = liveRhythmEvents,
                         liveSnapshots = liveSnapshots,
                         signalQuality = signalQuality,
+                        isEcgDataFlowing = isEcgDataFlowing,
+                        secondsSinceLastEcgSample = secondsSinceLastEcgSample,
                         onJumpToSnippet = { timestamp -> viewModel.jumpToSnippet(timestamp) },
                         onExportSnapshotPdf = { snap -> viewModel.exportSnapshotPdf(context, snap, openOrShare = true) },
                         onSaveSnapshotPdf = { snap ->

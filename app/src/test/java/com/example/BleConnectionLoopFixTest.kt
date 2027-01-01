@@ -65,7 +65,8 @@ class BleConnectionLoopFixTest {
         val policy = EcgStreamWatchdogPolicy()
         policy.onConnected(nowMs = 0L)
 
-        // At 10s, 15s, 20s: battery & HR may be arriving while PMD negotiates (ecgFeatureReady == false)
+        // At 10s, 15s, 20s: battery & HR are arriving while PMD negotiates (ecgFeatureReady == false)
+        policy.onTelemetryReceived(nowMs = 2_000L)
         assertEquals(EcgWatchdogAction.NONE, policy.evaluate(10_000L))
         assertEquals(EcgWatchdogAction.NONE, policy.evaluate(15_000L))
         assertEquals(EcgWatchdogAction.NONE, policy.evaluate(20_000L))
@@ -198,5 +199,89 @@ class BleConnectionLoopFixTest {
         assertFalse(com.example.ble.PolarBleSdkWrapper.isStalePmdStreamError(invalidParam))
         assertFalse(com.example.ble.PolarBleSdkWrapper.isStalePmdStreamError(RuntimeException("Timeout")))
         assertFalse(com.example.ble.PolarBleSdkWrapper.isStalePmdStreamError(null))
+    }
+
+    @Test
+    fun testDeadConnectedLinkWithZeroTelemetryRecyclesCleanly() {
+        val policy = EcgStreamWatchdogPolicy()
+        policy.onConnected(nowMs = 1_000L)
+
+        // Under 15s with no telemetry yet: still give GATT service discovery time
+        assertEquals(EcgWatchdogAction.NONE, policy.evaluate(10_000L))
+        assertEquals(EcgWatchdogAction.NONE, policy.evaluate(15_999L))
+
+        // At 15s with ZERO HR, battery, streaming features, or ECG: recycle dead link
+        assertEquals(EcgWatchdogAction.RECONNECT_LINK, policy.evaluate(16_000L))
+
+        // Fresh connection resets anyTelemetrySeen back to false
+        policy.onConnected(nowMs = 20_000L)
+        assertFalse(policy.anyTelemetrySeen)
+        assertEquals(EcgWatchdogAction.NONE, policy.evaluate(30_000L))
+        policy.onTelemetryReceived(nowMs = 22_000L)
+        assertTrue(policy.anyTelemetrySeen)
+        assertEquals(EcgWatchdogAction.NONE, policy.evaluate(36_000L))
+    }
+
+    @Test
+    fun testSessionGuardMatchesPolarIdAndMacAddressInterchangeably() {
+        val guard = ConnectionSessionGuard()
+        val mac = "A0:9E:1A:12:34:56"
+        val polarId = "1234ABCD"
+        val gen = guard.onDeviceConnected(deviceId = polarId, address = mac)
+
+        assertTrue(guard.isConnectedTo(polarId, gen))
+        assertTrue(guard.isConnectedTo(mac, gen))
+        assertTrue(guard.matchesActiveDevice(polarId))
+        assertTrue(guard.matchesActiveDevice(mac))
+        assertFalse(guard.isConnectedTo("OTHER999", gen))
+
+        // Unexpected disconnect delivered with MAC instead of Polar ID must still match
+        val disc = guard.onDeviceDisconnected(deviceId = mac, address = mac, callbackGeneration = gen)
+        assertFalse(disc.shouldIgnore)
+        assertTrue(disc.shouldClearState)
+        assertTrue(disc.shouldReconnect)
+        assertEquals(null, guard.connectedDeviceAddress)
+        assertEquals(null, guard.connectedDeviceId)
+    }
+
+    @Test
+    fun testRepeatedLateDisconnectsAfterManualDisconnectNeverReconnect() {
+        val guard = ConnectionSessionGuard()
+        guard.onDeviceConnected(deviceId = "1234ABCD", address = "A0:9E:1A:12:34:56")
+        guard.beginUserDisconnect(nowMs = 5_000L)
+
+        val d1 = guard.onDeviceDisconnected("1234ABCD", address = "A0:9E:1A:12:34:56", nowMs = 5_100L)
+        val d2 = guard.onDeviceDisconnected("A0:9E:1A:12:34:56", address = null, nowMs = 5_400L)
+        val d3 = guard.onDeviceDisconnected("1234ABCD", address = null, nowMs = 6_000L)
+
+        assertFalse(d1.shouldReconnect)
+        assertFalse(d2.shouldReconnect)
+        assertFalse(d3.shouldReconnect)
+        assertFalse(guard.matchesActiveDevice("1234ABCD"))
+        assertFalse(guard.matchesActiveDevice("A0:9E:1A:12:34:56"))
+    }
+
+    @Test
+    fun testBleDiagnosticsLogIsBoundedSanitizedAndClearable() {
+        com.example.ble.BleDiagnosticsLog.clear()
+        assertEquals("(no BLE events recorded yet)", com.example.ble.BleDiagnosticsLog.exportText())
+
+        com.example.ble.BleDiagnosticsLog.append("SDK-CB", "line1\nline2\r\n  " + "x".repeat(300), nowMs = 1_000L)
+        val first = com.example.ble.BleDiagnosticsLog.entries.value
+        assertEquals(1, first.size)
+        assertTrue(first[0].contains("[SDK-CB]"))
+        assertFalse(first[0].contains("\n"))
+        assertTrue(first[0].length < 260)
+
+        for (i in 1..200) {
+            com.example.ble.BleDiagnosticsLog.append("GATT", "event-$i", nowMs = 1_000L + i)
+        }
+        val entries = com.example.ble.BleDiagnosticsLog.entries.value
+        assertEquals(com.example.ble.BleDiagnosticsLog.MAX_ENTRIES, entries.size)
+        assertTrue(entries.last().endsWith("event-200"))
+        assertTrue(com.example.ble.BleDiagnosticsLog.exportText().contains("event-200"))
+
+        com.example.ble.BleDiagnosticsLog.clear()
+        assertTrue(com.example.ble.BleDiagnosticsLog.entries.value.isEmpty())
     }
 }

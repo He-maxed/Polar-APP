@@ -100,6 +100,8 @@ fun RealtimeEcgCanvas(
     sampleRateHz: Float = 130f,
     heartRateBpm: Int = 0,
     isPaused: Boolean = false,
+    isSignalLive: Boolean = true,
+    staleSeconds: Long = 0L,
     onTogglePause: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -194,6 +196,34 @@ fun RealtimeEcgCanvas(
                     contentDescription = null,
                     tint = if (toolsExpanded || calipersEnabled) MedicalTeal else palette.textSecondary,
                     modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        // Explicit stale-signal warning so a frozen buffer is never mistaken for live streaming
+        if (!isSignalLive && buffer.isNotEmpty()) {
+            val ageText = when {
+                staleSeconds >= 3600L -> "${staleSeconds / 3600L}h ${(staleSeconds % 3600L) / 60L}m ago"
+                staleSeconds >= 60L -> "${staleSeconds / 60L}m ${staleSeconds % 60L}s ago"
+                staleSeconds > 0L -> "${staleSeconds}s ago"
+                else -> "paused"
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(com.example.ui.theme.MedicalOrange.copy(alpha = 0.14f))
+                    .border(1.dp, com.example.ui.theme.MedicalOrange.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("banner_ecg_frozen_stale"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "NO LIVE ECG — Showing frozen buffer ($ageText)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = com.example.ui.theme.MedicalOrange
                 )
             }
         }

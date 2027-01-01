@@ -139,6 +139,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isLivePaused: StateFlow<Boolean> = PolarH10BleService.isLivePaused
     val liveSnapshots: StateFlow<List<ArrhythmiaSnapshot>> = PolarH10BleService.liveSnapshots
     val liveRhythmEvents: StateFlow<List<RhythmEvent>> = PolarH10BleService.liveRhythmEvents
+    val isEcgDataFlowing: StateFlow<Boolean> = PolarH10BleService.isEcgDataFlowing
+    val secondsSinceLastEcgSample: StateFlow<Long> = PolarH10BleService.secondsSinceLastEcgSample
 
     val savedSessions: StateFlow<List<RecordingSessionEntity>> = ecgRepository.allSessions
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -520,6 +522,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnect() {
         PolarH10BleService.sendCommand(getApplication(), PolarH10BleService.ACTION_DISCONNECT)
+    }
+
+    fun resetBleAndForgetDevice() {
+        PolarH10BleService.sendCommand(getApplication(), PolarH10BleService.ACTION_RESET_BLE)
     }
 
     fun toggleRecording() {

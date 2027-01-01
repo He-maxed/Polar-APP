@@ -148,6 +148,7 @@ class PolarH10BleService : Service() {
     private var lastDisplayFrameTimeMs = 0L
     private var lastQualityCheckTimeMs = 0L
     private var lastWakeLockRefreshMs = 0L
+    @Volatile private var lastEcgSampleWallMs = 0L
 
     private val healthAlertTracker = HealthAlertTracker()
     private var everConnectedThisSession = false
@@ -155,6 +156,7 @@ class PolarH10BleService : Service() {
     @Volatile private var nativeFallbackActive = false
     private var driverHandoffJob: Job? = null
     private var healthAlertJob: Job? = null
+    private var ecgLivenessJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -176,10 +178,12 @@ class PolarH10BleService : Service() {
             val nativeState = bleManager.connectionState.value
             if (wantConnection && BleDriverCoordinator.shouldLaunchNativeFallback(sdkState, nativeState)) {
                 Log.i(TAG, "Polar SDK discovery exhausted; handing off exclusively to native BLE fallback")
+                BleDiagnosticsLog.append("SVC", "Handoff SDK -> Native GATT fallback")
                 nativeFallbackActive = true
                 bleManager.startScan(autoRescan = false)
                 true
             } else {
+                BleDiagnosticsLog.append("SVC", "Fallback skipped (want=$wantConnection sdk=$sdkState native=$nativeState)")
                 false
             }
         }
@@ -314,6 +318,7 @@ class PolarH10BleService : Service() {
 
         startLiveArrhythmiaMonitor()
         startHealthAlertWatchdog()
+        startEcgLivenessMonitor()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -327,10 +332,15 @@ class PolarH10BleService : Service() {
         startInForeground()
         RootKeepAliveManager.applyOomProtectIfEnabled(this)
 
+        if (action != null && action != ACTION_REFRESH_NOTIFICATION) {
+            BleDiagnosticsLog.append("SVC", "onStartCommand($action)")
+        }
+
         when (action) {
             null -> {
                 // OS restarted service via START_STICKY after a process kill
                 Log.i(TAG, "Service restarted by OS (START_STICKY); checking for active RECORDING session")
+                BleDiagnosticsLog.append("SVC", "onStartCommand(null / START_STICKY)")
                 handleRecoveryOrResume(forceMarkRecovered = false)
             }
             ACTION_ENSURE_RUNNING -> {
@@ -341,6 +351,7 @@ class PolarH10BleService : Service() {
             ACTION_START_SCAN -> startScanInternal()
             ACTION_STOP_SCAN -> stopScanInternal()
             ACTION_DISCONNECT -> disconnectInternal()
+            ACTION_RESET_BLE -> resetBleInternal()
             ACTION_START_RECORDING -> startRecordingInternal()
             ACTION_STOP_RECORDING -> stopRecordingInternal()
             ACTION_MARK_RECOVERED -> handleRecoveryOrResume(forceMarkRecovered = true)
@@ -362,6 +373,7 @@ class PolarH10BleService : Service() {
                     val resumed = recorder.resumeActiveSessionIfPresent()
                     if (resumed != null) {
                         Log.i(TAG, "Auto-reconnecting Polar H10 to continue resumed session ${resumed.sessionId}")
+                        BleDiagnosticsLog.append("SVC", "Resumed active session ${resumed.sessionId}; auto-scanning")
                         startScanInternal()
                     }
                 } else {
@@ -421,6 +433,27 @@ class PolarH10BleService : Service() {
         DeviceHealthAlertManager.clearAlert(this, HealthAlertType.POOR_SKIN_CONTACT)
         polarSdkWrapper.disconnect()
         bleManager.disconnect()
+        _isEcgDataFlowing.value = false
+        if (!recorder.isRecording.value) {
+            _signalQuality.value = SignalQualityStatus()
+        }
+    }
+
+    private fun resetBleInternal() {
+        wantConnection = false
+        nativeFallbackActive = false
+        driverHandoffJob?.cancel()
+        everConnectedThisSession = false
+        DeviceHealthAlertManager.clearAlert(this, HealthAlertType.SENSOR_DISCONNECTED)
+        DeviceHealthAlertManager.clearAlert(this, HealthAlertType.POOR_SKIN_CONTACT)
+        polarSdkWrapper.forgetSavedDeviceAndReset()
+        bleManager.disconnect()
+        _isEcgDataFlowing.value = false
+        _secondsSinceLastEcgSample.value = 0L
+        if (!recorder.isRecording.value) {
+            _signalQuality.value = SignalQualityStatus()
+        }
+        _serviceMessage.value = "BLE session reset and saved Polar H10 cleared."
     }
 
     private fun startRecordingInternal() {
@@ -450,6 +483,11 @@ class PolarH10BleService : Service() {
         recorder.onEcgSample(sample, heartRateBpm = hr, skinContact = contact)
 
         val wallNow = System.currentTimeMillis()
+        lastEcgSampleWallMs = wallNow
+        if (!_isEcgDataFlowing.value) {
+            _isEcgDataFlowing.value = true
+            _secondsSinceLastEcgSample.value = 0L
+        }
         if (!_isDisplaySuspended && !_isLivePaused.value && wallNow - lastDisplayFrameTimeMs >= DISPLAY_FRAME_INTERVAL_MS) {
             lastDisplayFrameTimeMs = wallNow
             _liveEcgBuffer.value = recorder.getLiveEcgFloatArray()
@@ -522,6 +560,40 @@ class PolarH10BleService : Service() {
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Live arrhythmia monitor error handled safely: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /**
+     * Monitors whether real ECG frames are actively arriving. Marks signal stale after 5 s
+     * of silence and clears stale OK (100%) contact status so the UI never pretends a frozen
+     * trace is live.
+     */
+    private fun startEcgLivenessMonitor() {
+        ecgLivenessJob?.cancel()
+        ecgLivenessJob = scope.launch {
+            while (isActive) {
+                delay(1_000L)
+                val now = System.currentTimeMillis()
+                val lastMs = lastEcgSampleWallMs
+                val connected = _connectionState.value is BleConnectionState.Connected
+                val flowing = connected && lastMs > 0L && (now - lastMs) <= ECG_STALE_THRESHOLD_MS
+                _isEcgDataFlowing.value = flowing
+                if (flowing) {
+                    _secondsSinceLastEcgSample.value = 0L
+                } else {
+                    if (lastMs > 0L) {
+                        _secondsSinceLastEcgSample.value = ((now - lastMs) / 1000L).coerceAtLeast(0L)
+                    }
+                    val prev = _signalQuality.value
+                    if (prev.state != SignalQualityState.UNKNOWN) {
+                        _signalQuality.value = SignalQualityStatus(
+                            state = SignalQualityState.UNKNOWN,
+                            leadOffEpisodes = prev.leadOffEpisodes,
+                            artifactEpisodes = prev.artifactEpisodes
+                        )
+                    }
                 }
             }
         }
@@ -877,6 +949,8 @@ class PolarH10BleService : Service() {
         driverHandoffJob = null
         healthAlertJob?.cancel()
         healthAlertJob = null
+        ecgLivenessJob?.cancel()
+        ecgLivenessJob = null
         wakeLockRenewalJob?.cancel()
         wakeLockRenewalJob = null
         try {
@@ -896,11 +970,13 @@ class PolarH10BleService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val DISPLAY_FRAME_INTERVAL_MS = 66L
         private const val MAX_LIVE_SNAPSHOTS = 250
+        private const val ECG_STALE_THRESHOLD_MS = 5_000L
 
         const val ACTION_ENSURE_RUNNING = "com.example.ble.ACTION_ENSURE_RUNNING"
         const val ACTION_START_SCAN = "com.example.ble.ACTION_START_SCAN"
         const val ACTION_STOP_SCAN = "com.example.ble.ACTION_STOP_SCAN"
         const val ACTION_DISCONNECT = "com.example.ble.ACTION_DISCONNECT"
+        const val ACTION_RESET_BLE = "com.example.ble.ACTION_RESET_BLE"
         const val ACTION_START_RECORDING = "com.example.ble.ACTION_START_RECORDING"
         const val ACTION_STOP_RECORDING = "com.example.ble.ACTION_STOP_RECORDING"
         const val ACTION_MARK_RECOVERED = "com.example.ble.ACTION_MARK_RECOVERED"
@@ -952,6 +1028,12 @@ class PolarH10BleService : Service() {
 
         private val _signalQuality = MutableStateFlow(SignalQualityStatus())
         val signalQuality: StateFlow<SignalQualityStatus> = _signalQuality.asStateFlow()
+
+        private val _isEcgDataFlowing = MutableStateFlow(false)
+        val isEcgDataFlowing: StateFlow<Boolean> = _isEcgDataFlowing.asStateFlow()
+
+        private val _secondsSinceLastEcgSample = MutableStateFlow(0L)
+        val secondsSinceLastEcgSample: StateFlow<Long> = _secondsSinceLastEcgSample.asStateFlow()
 
         private val _liveSnapshots = MutableStateFlow<List<ArrhythmiaSnapshot>>(emptyList())
         val liveSnapshots: StateFlow<List<ArrhythmiaSnapshot>> = _liveSnapshots.asStateFlow()

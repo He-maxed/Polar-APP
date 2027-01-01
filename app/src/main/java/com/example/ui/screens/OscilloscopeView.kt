@@ -80,6 +80,8 @@ fun OscilloscopeView(
     rhythmEvents: List<RhythmEvent> = emptyList(),
     liveSnapshots: List<ArrhythmiaSnapshot> = emptyList(),
     signalQuality: SignalQualityStatus = SignalQualityStatus(),
+    isEcgDataFlowing: Boolean = true,
+    secondsSinceLastEcgSample: Long = 0L,
     onJumpToSnippet: (Long) -> Unit = {},
     onExportSnapshotPdf: (ArrhythmiaSnapshot) -> Unit = {},
     onSaveSnapshotPdf: (ArrhythmiaSnapshot) -> Unit = {},
@@ -268,6 +270,8 @@ fun OscilloscopeView(
         val (contactLabel, contactColor) = when {
             connectionState !is BleConnectionState.Connected && signalQuality.state == SignalQualityState.UNKNOWN ->
                 "No Strap" to clinicalColors().textSecondary
+            connectionState is BleConnectionState.Connected && !isEcgDataFlowing && signalQuality.state == SignalQualityState.UNKNOWN ->
+                "No Signal" to MedicalOrange
             signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT ->
                 "Poor" to MedicalRed
             signalQuality.state == SignalQualityState.MOTION_ARTIFACT ->
@@ -339,6 +343,8 @@ fun OscilloscopeView(
             sampleRateHz = 130f,
             heartRateBpm = heartRateBpm,
             isPaused = isPaused,
+            isSignalLive = isEcgDataFlowing,
+            staleSeconds = secondsSinceLastEcgSample,
             onTogglePause = onTogglePause,
             modifier = Modifier.fillMaxWidth()
         )

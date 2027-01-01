@@ -65,6 +65,7 @@ fun ClinicalTopBar(
     onOpenPermissionsGuard: () -> Unit = {},
     onOpenAdvancedSettings: () -> Unit = {},
     signalQuality: SignalQualityStatus = SignalQualityStatus(),
+    isEcgDataFlowing: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var showStopConfirmationDialog by remember { mutableStateOf(false) }
@@ -185,6 +186,14 @@ fun ClinicalTopBar(
                         color = clinicalColors().textPrimary
                     )
                     val statusSub = when {
+                        isRecording && connectionState is BleConnectionState.Disconnected ->
+                            "Recording • H10 disconnected"
+                        isRecording && connectionState is BleConnectionState.Scanning ->
+                            "Recording • Scanning for H10..."
+                        isRecording && connectionState is BleConnectionState.Connecting ->
+                            "Recording • Reconnecting H10..."
+                        isRecording && connectionState is BleConnectionState.Connected && !isEcgDataFlowing ->
+                            "Recording • Waiting for ECG..."
                         isRecording && signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT ->
                             "Recording • Poor skin contact"
                         isRecording -> "Recording active"
@@ -192,6 +201,8 @@ fun ClinicalTopBar(
                             "Connected • Poor skin contact"
                         connectionState is BleConnectionState.Connected && signalQuality.state == SignalQualityState.MOTION_ARTIFACT ->
                             "Connected • Motion artifact"
+                        connectionState is BleConnectionState.Connected && !connectionState.isStreaming ->
+                            "H10 connected • Starting stream..."
                         connectionState is BleConnectionState.Connected ->
                             "H10 connected"
                         connectionState is BleConnectionState.Scanning ->
@@ -201,6 +212,7 @@ fun ClinicalTopBar(
                         else -> "Disconnected"
                     }
                     val statusColor = when {
+                        isRecording && (connectionState !is BleConnectionState.Connected || !isEcgDataFlowing) -> MedicalOrange
                         signalQuality.state == SignalQualityState.POOR_SKIN_CONTACT -> MedicalRed
                         signalQuality.state == SignalQualityState.MOTION_ARTIFACT -> MedicalOrange
                         isRecording -> MedicalRed
@@ -218,9 +230,14 @@ fun ClinicalTopBar(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
+                val hours = recordingDurationSeconds / 3600
                 val mins = (recordingDurationSeconds % 3600) / 60
                 val secs = recordingDurationSeconds % 60
-                val timerString = String.format(Locale.US, "%02d:%02d", mins, secs)
+                val timerString = if (hours > 0L) {
+                    String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs)
+                } else {
+                    String.format(Locale.US, "%02d:%02d", mins, secs)
+                }
 
                 Row(
                     modifier = Modifier

@@ -37,6 +37,10 @@ class ConnectionSessionGuard {
         private set
 
     @Volatile
+    var connectedDeviceAddress: String? = null
+        private set
+
+    @Volatile
     var lastDisconnectWallMs: Long = 0L
         private set
 
@@ -44,6 +48,7 @@ class ConnectionSessionGuard {
         userInitiatedDisconnect = false
         pendingDeviceId = null
         connectedDeviceId = null
+        connectedDeviceAddress = null
         val gen = generationCounter.incrementAndGet()
         currentGeneration = gen
         gen
@@ -53,6 +58,7 @@ class ConnectionSessionGuard {
         userInitiatedDisconnect = false
         pendingDeviceId = deviceId
         connectedDeviceId = null
+        connectedDeviceAddress = null
         val gen = generationCounter.incrementAndGet()
         currentGeneration = gen
         gen
@@ -62,11 +68,14 @@ class ConnectionSessionGuard {
      * Marks a device as truly connected (called only from deviceConnected callback).
      * Returns -1L if the connection arrived after an explicit user disconnect and should be closed.
      */
-    fun onDeviceConnected(deviceId: String): Long = synchronized(lock) {
+    fun onDeviceConnected(deviceId: String, address: String? = null): Long = synchronized(lock) {
         if (userInitiatedDisconnect) return -1L
+        val normalizedAddress = address?.takeIf { it.isNotBlank() }
         val alreadySameConnected = connectedDeviceId != null &&
-            connectedDeviceId.equals(deviceId, ignoreCase = true)
+            (connectedDeviceId.equals(deviceId, ignoreCase = true) ||
+                (normalizedAddress != null && connectedDeviceAddress.equals(normalizedAddress, ignoreCase = true)))
         connectedDeviceId = deviceId
+        connectedDeviceAddress = normalizedAddress
         pendingDeviceId = null
         val gen = if (alreadySameConnected) currentGeneration else generationCounter.incrementAndGet()
         currentGeneration = gen
@@ -78,6 +87,7 @@ class ConnectionSessionGuard {
      */
     fun onDeviceDisconnected(
         deviceId: String,
+        address: String? = null,
         callbackGeneration: Long? = null,
         nowMs: Long = System.currentTimeMillis()
     ): DisconnectDecision = synchronized(lock) {
@@ -86,15 +96,22 @@ class ConnectionSessionGuard {
         }
 
         val activeId = connectedDeviceId ?: pendingDeviceId
+        val activeAddr = connectedDeviceAddress
         val matchesActive = activeId == null ||
             deviceId.isBlank() ||
-            activeId.equals(deviceId, ignoreCase = true)
+            activeId.equals(deviceId, ignoreCase = true) ||
+            (activeAddr != null && activeAddr.equals(deviceId, ignoreCase = true)) ||
+            (!address.isNullOrBlank() && (
+                activeId.equals(address, ignoreCase = true) ||
+                    (activeAddr != null && activeAddr.equals(address, ignoreCase = true))
+                ))
 
         if (!matchesActive) {
             return DisconnectDecision(shouldIgnore = true, shouldClearState = false, shouldReconnect = false)
         }
 
         connectedDeviceId = null
+        connectedDeviceAddress = null
         pendingDeviceId = null
         lastDisconnectWallMs = nowMs
         currentGeneration = generationCounter.incrementAndGet()
@@ -111,6 +128,7 @@ class ConnectionSessionGuard {
         userInitiatedDisconnect = true
         pendingDeviceId = null
         connectedDeviceId = null
+        connectedDeviceAddress = null
         lastDisconnectWallMs = nowMs
         currentGeneration = generationCounter.incrementAndGet()
         target
@@ -122,11 +140,20 @@ class ConnectionSessionGuard {
 
     fun isGenerationCurrent(gen: Long): Boolean = gen == currentGeneration
 
+    fun matchesActiveDevice(identifier: String): Boolean = synchronized(lock) {
+        if (userInitiatedDisconnect) return@synchronized false
+        val id = connectedDeviceId ?: return@synchronized false
+        if (identifier.isBlank()) return@synchronized true
+        id.equals(identifier, ignoreCase = true) ||
+            (connectedDeviceAddress != null && connectedDeviceAddress.equals(identifier, ignoreCase = true))
+    }
+
     fun isConnectedTo(deviceId: String, gen: Long): Boolean = synchronized(lock) {
         !userInitiatedDisconnect &&
             gen == currentGeneration &&
             connectedDeviceId != null &&
-            connectedDeviceId.equals(deviceId, ignoreCase = true)
+            (connectedDeviceId.equals(deviceId, ignoreCase = true) ||
+                (connectedDeviceAddress != null && connectedDeviceAddress.equals(deviceId, ignoreCase = true)))
     }
 
     fun requiredReconnectSettleDelayMs(
@@ -157,6 +184,7 @@ enum class EcgWatchdogAction {
  */
 class EcgStreamWatchdogPolicy(
     private val waitForFeatureMs: Long = WAIT_FOR_FEATURE_MS,
+    private val noTelemetryReconnectMs: Long = NO_TELEMETRY_RECONNECT_MS,
     private val initialAfterReadyMs: Long = INITIAL_AFTER_READY_MS,
     private val midStreamSilenceMs: Long = MID_STREAM_SILENCE_MS,
     private val retryBackoffBaseMs: Long = RETRY_BACKOFF_BASE_MS,
@@ -172,6 +200,8 @@ class EcgStreamWatchdogPolicy(
     private var lastRestartWallMs: Long = 0L
     private var restartAttempts: Int = 0
 
+    var anyTelemetrySeen: Boolean = false
+        private set
     var ecgFeatureReady: Boolean = false
         private set
     var accFeatureReady: Boolean = false
@@ -188,6 +218,7 @@ class EcgStreamWatchdogPolicy(
     fun onConnected(nowMs: Long) {
         isConnected = true
         connectedWallMs = nowMs
+        anyTelemetrySeen = false
         ecgFeatureReady = false
         ecgFeatureReadyWallMs = 0L
         accFeatureReady = false
@@ -200,7 +231,13 @@ class EcgStreamWatchdogPolicy(
         clockSynced = false
     }
 
+    fun onTelemetryReceived(nowMs: Long) {
+        if (!isConnected) return
+        anyTelemetrySeen = true
+    }
+
     fun onEcgFeatureReady(nowMs: Long) {
+        anyTelemetrySeen = true
         if (!ecgFeatureReady) {
             ecgFeatureReady = true
             ecgFeatureReadyWallMs = nowMs
@@ -208,6 +245,7 @@ class EcgStreamWatchdogPolicy(
     }
 
     fun onAccFeatureReady() {
+        anyTelemetrySeen = true
         accFeatureReady = true
     }
 
@@ -227,6 +265,7 @@ class EcgStreamWatchdogPolicy(
     }
 
     fun onEcgSampleReceived(nowMs: Long) {
+        anyTelemetrySeen = true
         firstSampleSeen = true
         lastEcgSampleWallMs = nowMs
         ecgStartInFlight = false
@@ -267,6 +306,11 @@ class EcgStreamWatchdogPolicy(
 
         val elapsedSinceConnect = nowMs - connectedWallMs
         if (lastEcgSampleWallMs == 0L) {
+            // Completely dead GATT link: connected with zero HR, battery, streaming features, or ECG
+            if (!anyTelemetrySeen && !ecgFeatureReady && elapsedSinceConnect >= noTelemetryReconnectMs) {
+                return EcgWatchdogAction.RECONNECT_LINK
+            }
+
             // Initial ECG negotiation phase
             if (!ecgFeatureReady) {
                 if (elapsedSinceConnect < waitForFeatureMs) {
@@ -307,6 +351,7 @@ class EcgStreamWatchdogPolicy(
 
     companion object {
         const val WAIT_FOR_FEATURE_MS = 25_000L
+        const val NO_TELEMETRY_RECONNECT_MS = 15_000L
         const val INITIAL_AFTER_READY_MS = 12_000L
         const val MID_STREAM_SILENCE_MS = 15_000L
         const val RETRY_BACKOFF_BASE_MS = 10_000L

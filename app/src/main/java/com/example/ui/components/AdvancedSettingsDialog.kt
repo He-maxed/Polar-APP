@@ -29,13 +29,22 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ble.BleDiagnosticsLog
 import com.example.ble.RootKeepAliveState
 import com.example.ui.theme.clinicalColors
 import com.example.ui.theme.MedicalGreen
@@ -55,9 +64,14 @@ fun AdvancedSettingsDialog(
     onOpenPermissionsGuard: () -> Unit,
     onEnableRootKeepAlive: () -> Unit,
     onDisableRootKeepAlive: () -> Unit,
+    onResetBleAndForgetDevice: () -> Unit = {},
     onOpenAppSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val bleLogEntries by BleDiagnosticsLog.entries.collectAsState()
+    val clipboardManager = LocalClipboardManager.current
+    var copiedNotice by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -275,6 +289,101 @@ fun AdvancedSettingsDialog(
                         fontSize = 11.sp,
                         color = clinicalColors().textSecondary,
                         lineHeight = 15.sp
+                    )
+                }
+
+                // BLE Connection Reset & Copyable Diagnostics Log
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(clinicalColors().cardBg)
+                        .border(BorderStroke(1.dp, clinicalColors().border), RoundedCornerShape(10.dp))
+                        .padding(12.dp)
+                        .testTag("section_ble_diagnostics"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "BLE Diagnostics (${bleLogEntries.size} events)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = clinicalColors().textPrimary
+                    )
+                    Text(
+                        text = "If Polar H10 disconnects or stalls, copy this log or reset the saved sensor session.",
+                        fontSize = 11.sp,
+                        color = clinicalColors().textSecondary,
+                        lineHeight = 14.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(BleDiagnosticsLog.exportText()))
+                                copiedNotice = true
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MedicalTeal),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("btn_copy_ble_log")
+                        ) {
+                            Text(
+                                text = if (copiedNotice) "Copied" else "Copy Log",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                BleDiagnosticsLog.clear()
+                                copiedNotice = false
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("btn_clear_ble_log")
+                        ) {
+                            Text("Clear", fontSize = 11.sp)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onResetBleAndForgetDevice,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("btn_reset_ble_stack")
+                    ) {
+                        Text(
+                            text = "Reset BLE / Forget Saved H10",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MedicalOrange
+                        )
+                    }
+                    val logPreviewText = remember(bleLogEntries) {
+                        if (bleLogEntries.isEmpty()) {
+                            "No BLE events recorded yet."
+                        } else {
+                            bleLogEntries.takeLast(20).joinToString("\n")
+                        }
+                    }
+                    Text(
+                        text = logPreviewText,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = clinicalColors().textSecondary,
+                        lineHeight = 13.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(clinicalColors().bg)
+                            .padding(8.dp)
+                            .testTag("text_ble_log_preview")
                     )
                 }
 

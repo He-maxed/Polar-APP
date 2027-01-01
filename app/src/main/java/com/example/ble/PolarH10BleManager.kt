@@ -76,6 +76,7 @@ class PolarH10BleManager(private val context: Context) {
     private val _availableDevices = MutableStateFlow<List<BluetoothDevice>>(emptyList())
     val availableDevices: StateFlow<List<BluetoothDevice>> = _availableDevices.asStateFlow()
 
+    @Volatile
     private var bluetoothGatt: BluetoothGatt? = null
     private var connectedDeviceName: String = "Polar H10"
     @Volatile
@@ -84,8 +85,16 @@ class PolarH10BleManager(private val context: Context) {
     private var userInitiatedDisconnect: Boolean = false
     @Volatile
     private var keepRescanningWhenMissing: Boolean = true
+    @Volatile
+    private var pmdStartRetryCount: Int = 0
+    @Volatile
+    private var firstEcgSampleSeenThisConnection: Boolean = false
+    private val connectionGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     private var scanWatchdogJob: Job? = null
     private var reconnectWatchdogJob: Job? = null
+    private var connectSettleJob: Job? = null
+    private var pmdRetryJob: Job? = null
+    private var gattCloseFallbackJob: Job? = null
     private val liveFilter = EcgFilter.LiveFilter(fs = 130f, hpCutoffHz = 0.5f, lpCutoffHz = 40f)
     private val ecgClockAligner = PolarTimestampConverter.ClockAligner()
     @Volatile
@@ -119,8 +128,11 @@ class PolarH10BleManager(private val context: Context) {
     fun startScan(autoRescan: Boolean = true) {
         userInitiatedDisconnect = false
         keepRescanningWhenMissing = autoRescan
+        val scanGen = connectionGeneration.incrementAndGet()
         reconnectWatchdogJob?.cancel()
         scanWatchdogJob?.cancel()
+        connectSettleJob?.cancel()
+        pmdRetryJob?.cancel()
 
         if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled) {
             _connectionState.value = BleConnectionState.Error("Bluetooth is disabled. Please turn on Bluetooth to connect Polar H10.")
@@ -146,6 +158,7 @@ class PolarH10BleManager(private val context: Context) {
 
             val scanCallback = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult?) {
+                    if (connectionGeneration.get() != scanGen || userInitiatedDisconnect) return
                     result?.device?.let { device ->
                         val name = try { device.name ?: "" } catch (_: SecurityException) { "" }
                         val matchesLast = lastTargetAddress != null && device.address.equals(lastTargetAddress, ignoreCase = true)
@@ -158,8 +171,17 @@ class PolarH10BleManager(private val context: Context) {
                                     scanner.stopScan(this)
                                 } catch (_: Exception) {
                                 }
-                                currentScanCallback = null
-                                connectDevice(device)
+                                if (currentScanCallback === this) {
+                                    currentScanCallback = null
+                                }
+                                // Brief settle delay after stopping scanner improves GATT connect reliability
+                                connectSettleJob?.cancel()
+                                connectSettleJob = scope.launch {
+                                    kotlinx.coroutines.delay(250L)
+                                    if (connectionGeneration.get() == scanGen && !userInitiatedDisconnect) {
+                                        connectDevice(device)
+                                    }
+                                }
                             }
                         }
                     }
@@ -217,17 +239,27 @@ class PolarH10BleManager(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun connectDevice(device: BluetoothDevice) {
         userInitiatedDisconnect = false
+        connectionGeneration.incrementAndGet()
         reconnectWatchdogJob?.cancel()
         scanWatchdogJob?.cancel()
+        pmdRetryJob?.cancel()
+        gattCloseFallbackJob?.cancel()
+        pmdStartRetryCount = 0
+        firstEcgSampleSeenThisConnection = false
         try {
             val name = try { device.name ?: "Polar H10" } catch (_: SecurityException) { "Polar H10" }
             connectedDeviceName = name
             lastTargetAddress = device.address
             _connectionState.value = BleConnectionState.Connecting(name)
             clearGattQueue()
-            try {
-                bluetoothGatt?.close()
-            } catch (_: Exception) {
+            val oldGatt = bluetoothGatt
+            bluetoothGatt = null
+            if (oldGatt != null) {
+                try {
+                    oldGatt.disconnect()
+                    oldGatt.close()
+                } catch (_: Exception) {
+                }
             }
             bluetoothGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
         } catch (se: SecurityException) {
@@ -277,9 +309,19 @@ class PolarH10BleManager(private val context: Context) {
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt?, status: Int, newState: Int) {
+            if (gatt != null && gatt !== bluetoothGatt) {
+                Log.d(TAG, "Ignoring stale GATT callback (newState=$newState, status=$status)")
+                if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    try { gatt.close() } catch (_: Exception) {}
+                }
+                return
+            }
             if (newState == BluetoothProfile.STATE_CONNECTED && gatt != null) {
                 Log.d(TAG, "Connected to Polar GATT server. Requesting MTU = 512...")
                 reconnectWatchdogJob?.cancel()
+                gattCloseFallbackJob?.cancel()
+                pmdStartRetryCount = 0
+                firstEcgSampleSeenThisConnection = false
                 _connectionState.value = BleConnectionState.Connected(connectedDeviceName, isStreaming = false)
                 // PMD ECG packets are large (~229 bytes). MTU negotiation is required.
                 val mtuRequested = gatt.requestMtu(512)
@@ -288,7 +330,9 @@ class PolarH10BleManager(private val context: Context) {
                     gatt.discoverServices()
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                Log.d(TAG, "Disconnected from Polar GATT server (status=$status, userInitiated=$userInitiatedDisconnect).")
+                Log.d(TAG, "Disconnected from Polar GATT server (status=$status, userInitiated=$userInitiatedDisconnect, keepRescan=$keepRescanningWhenMissing).")
+                gattCloseFallbackJob?.cancel()
+                pmdRetryJob?.cancel()
                 clearGattQueue()
                 try {
                     gatt?.close()
@@ -298,11 +342,13 @@ class PolarH10BleManager(private val context: Context) {
                 _currentHeartRate.value = 0
                 _batteryLevel.value = 0
                 _skinContactStatus.value = null
+                firstEcgSampleSeenThisConnection = false
+                pmdStartRetryCount = 0
                 liveFilter.reset()
                 ecgClockAligner.reset()
                 prevPmdFrameLastTsNs = null
-                if (!userInitiatedDisconnect) {
-                    _connectionState.value = BleConnectionState.Connecting("$connectedDeviceName (Rescanning)")
+                if (!userInitiatedDisconnect && keepRescanningWhenMissing) {
+                    _connectionState.value = BleConnectionState.Connecting("$connectedDeviceName (Reconnecting)")
                     scheduleRescanCycle(delayMs = 1500L)
                 } else {
                     _connectionState.value = BleConnectionState.Disconnected
@@ -312,12 +358,14 @@ class PolarH10BleManager(private val context: Context) {
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(gatt: BluetoothGatt?, mtu: Int, status: Int) {
+            if (gatt != null && gatt !== bluetoothGatt) return
             Log.d(TAG, "BLE MTU negotiation completed: mtu=$mtu, status=$status. Discovering services...")
             gatt?.discoverServices()
         }
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt?, status: Int) {
+            if (gatt != null && gatt !== bluetoothGatt) return
             if (status != BluetoothGatt.GATT_SUCCESS || gatt == null) {
                 Log.e(TAG, "Service discovery failed with status $status")
                 return
@@ -331,7 +379,11 @@ class PolarH10BleManager(private val context: Context) {
             descriptor: BluetoothGattDescriptor?,
             status: Int
         ) {
-            Log.d(TAG, "Descriptor write finished: ${descriptor?.uuid} with status $status")
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                Log.w(TAG, "Descriptor write failed: ${descriptor?.uuid} status=$status")
+            } else {
+                Log.d(TAG, "Descriptor write finished: ${descriptor?.uuid}")
+            }
             onGattOpCompleted()
         }
 
@@ -340,7 +392,11 @@ class PolarH10BleManager(private val context: Context) {
             characteristic: BluetoothGattCharacteristic?,
             status: Int
         ) {
-            Log.d(TAG, "Characteristic write finished: ${characteristic?.uuid} with status $status")
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                Log.w(TAG, "Characteristic write failed: ${characteristic?.uuid} status=$status")
+            } else {
+                Log.d(TAG, "Characteristic write finished: ${characteristic?.uuid}")
+            }
             onGattOpCompleted()
         }
 
@@ -495,21 +551,82 @@ class PolarH10BleManager(private val context: Context) {
         // PMD Control Point Response format:
         // Byte 0: 0xF0 (Response Code)
         // Byte 1: Opcode of request (0x02 = START_MEASUREMENT)
-        // Byte 2: Status (0x00 = SUCCESS)
+        // Byte 2: Status (0x00 = SUCCESS, 0x06 = ERROR_ALREADY_IN_STATE)
         if (data.size >= 3 && (data[0].toInt() and 0xFF) == 0xF0) {
             val reqOpcode = data[1].toInt() and 0xFF
             val status = data[2].toInt() and 0xFF
             if (reqOpcode == 0x02) {
-                if (status == 0) {
-                    Log.i(TAG, "Polar H10 PMD ECG stream confirmed active by sensor.")
-                    val cur = _connectionState.value
-                    if (cur is BleConnectionState.Connected) {
-                        _connectionState.value = cur.copy(isStreaming = true)
+                when (status) {
+                    0 -> {
+                        Log.i(TAG, "Polar H10 PMD ECG stream confirmed active by sensor.")
+                        pmdStartRetryCount = 0
+                        val cur = _connectionState.value
+                        if (cur is BleConnectionState.Connected) {
+                            _connectionState.value = cur.copy(isStreaming = true)
+                        }
                     }
-                } else {
-                    Log.e(TAG, "Polar H10 rejected ECG start command with error code: $status")
+                    6 -> {
+                        // Already streaming (e.g., lingering state from prior launch or Dual-BLE)
+                        Log.i(TAG, "Polar H10 reported PMD ECG already in active state; checking for live frames")
+                        if (!firstEcgSampleSeenThisConnection && pmdStartRetryCount < 2 && !userInitiatedDisconnect) {
+                            val retryNum = ++pmdStartRetryCount
+                            val targetGatt = bluetoothGatt ?: return
+                            val gen = connectionGeneration.get()
+                            pmdRetryJob?.cancel()
+                            pmdRetryJob = scope.launch {
+                                kotlinx.coroutines.delay(1500L)
+                                if (firstEcgSampleSeenThisConnection ||
+                                    connectionGeneration.get() != gen ||
+                                    bluetoothGatt !== targetGatt ||
+                                    userInitiatedDisconnect
+                                ) return@launch
+                                Log.w(TAG, "No ECG frames arrived after ALREADY_IN_STATE; stopping stale stream and restarting (retry=$retryNum)")
+                                sendStopThenStartEcg(targetGatt, gen)
+                            }
+                        }
+                    }
+                    else -> {
+                        Log.w(TAG, "Polar H10 rejected ECG start command with status=$status (retry=$pmdStartRetryCount)")
+                        if (pmdStartRetryCount < 2 && !userInitiatedDisconnect) {
+                            val retryNum = ++pmdStartRetryCount
+                            val targetGatt = bluetoothGatt ?: return
+                            val gen = connectionGeneration.get()
+                            pmdRetryJob?.cancel()
+                            pmdRetryJob = scope.launch {
+                                kotlinx.coroutines.delay(1500L * retryNum)
+                                if (connectionGeneration.get() == gen &&
+                                    bluetoothGatt === targetGatt &&
+                                    !userInitiatedDisconnect
+                                ) {
+                                    sendStopThenStartEcg(targetGatt, gen)
+                                }
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun sendStopThenStartEcg(targetGatt: BluetoothGatt, expectedGen: Long) {
+        val pmdControl = targetGatt
+            .getService(PMD_SERVICE_UUID)
+            ?.getCharacteristic(PMD_CONTROL_CHAR) ?: return
+        enqueueGattOp {
+            val stopEcgCmd = byteArrayOf(0x03, 0x00)
+            writeCharacteristicVal(targetGatt, pmdControl, stopEcgCmd)
+        }
+        kotlinx.coroutines.delay(350L)
+        if (connectionGeneration.get() != expectedGen ||
+            bluetoothGatt !== targetGatt ||
+            userInitiatedDisconnect
+        ) return
+        enqueueGattOp {
+            val startEcgCmd = byteArrayOf(
+                0x02, 0x00, 0x00, 0x01, 0x82.toByte(), 0x00, 0x01, 0x01, 0x0E, 0x00
+            )
+            writeCharacteristicVal(targetGatt, pmdControl, startEcgCmd)
         }
     }
 
@@ -544,6 +661,9 @@ class PolarH10BleManager(private val context: Context) {
 
         val sampleCount = (data.size - 10) / 3
         if (sampleCount <= 0) return
+
+        firstEcgSampleSeenThisConnection = true
+        pmdStartRetryCount = 0
 
         val arrivalWallMs = System.currentTimeMillis()
         val frameLastTsNs = PolarTimestampConverter.readLittleEndianUInt64(data, offset = 1)
@@ -588,38 +708,61 @@ class PolarH10BleManager(private val context: Context) {
     fun disconnect() {
         userInitiatedDisconnect = true
         keepRescanningWhenMissing = false
+        connectionGeneration.incrementAndGet()
         reconnectWatchdogJob?.cancel()
         scanWatchdogJob?.cancel()
+        connectSettleJob?.cancel()
+        pmdRetryJob?.cancel()
+        gattCloseFallbackJob?.cancel()
         stopScan()
         clearGattQueue()
-        try {
-            val gatt = bluetoothGatt
-            if (gatt != null) {
-                // Send stop ECG measurement command
-                val pmdService = gatt.getService(PMD_SERVICE_UUID)
-                val pmdControlChar = pmdService?.getCharacteristic(PMD_CONTROL_CHAR)
-                if (pmdControlChar != null) {
-                    val stopCmd = byteArrayOf(0x03, 0x00)
-                    writeCharacteristicVal(gatt, pmdControlChar, stopCmd)
-                }
+        val gatt = bluetoothGatt
+        if (gatt != null) {
+            try {
+                // Disconnect cleanly without synchronously closing before stack processes it
+                // and without killing a potential shared Dual-BLE PMD session on another app.
                 gatt.disconnect()
-                gatt.close()
+            } catch (_: Exception) {}
+            gattCloseFallbackJob = scope.launch {
+                kotlinx.coroutines.delay(500L)
+                if (bluetoothGatt === gatt) {
+                    try { gatt.close() } catch (_: Exception) {}
+                    bluetoothGatt = null
+                }
             }
-        } catch (_: Exception) {}
-        bluetoothGatt = null
+        }
         _connectionState.value = BleConnectionState.Disconnected
         _currentHeartRate.value = 0
         _batteryLevel.value = 0
         _skinContactStatus.value = null
+        firstEcgSampleSeenThisConnection = false
+        pmdStartRetryCount = 0
         liveFilter.reset()
         ecgClockAligner.reset()
         prevPmdFrameLastTsNs = null
+    }
+
+    /**
+     * Cancels any in-flight scan/connect attempt when the primary SDK driver takes ownership.
+     */
+    fun cancelForExternalDriver() {
+        keepRescanningWhenMissing = false
+        connectionGeneration.incrementAndGet()
+        reconnectWatchdogJob?.cancel()
+        scanWatchdogJob?.cancel()
+        connectSettleJob?.cancel()
+        pmdRetryJob?.cancel()
+        stopScan()
+        if (bluetoothGatt != null && _connectionState.value !is BleConnectionState.Connected) {
+            disconnect()
+        }
     }
 
     @SuppressLint("MissingPermission")
     fun stopScan() {
         scanWatchdogJob?.cancel()
         reconnectWatchdogJob?.cancel()
+        connectSettleJob?.cancel()
         try {
             val scanner = bluetoothAdapter?.bluetoothLeScanner
             val cb = currentScanCallback

@@ -219,8 +219,8 @@ class PolarH10BleService : Service() {
                             nativeFallbackActive = false
                             bleManager.disconnect()
                         } else {
-                            Log.i(TAG, "Native connected; pausing SDK discovery/auto-reconnect to prevent dual-connection conflict")
-                            polarSdkWrapper.setAutoReconnectEnabled(false)
+                            Log.i(TAG, "Native connected; stopping the SDK driver to prevent dual-connection conflict")
+                            polarSdkWrapper.cancelForExternalDriver()
                         }
                     }
                     is BleConnectionState.Disconnected, is BleConnectionState.Error -> {
@@ -247,6 +247,10 @@ class PolarH10BleService : Service() {
                             }
                         }
                     }
+                    is BleConnectionState.Connecting -> {
+                        driverHandoffJob?.cancel()
+                        polarSdkWrapper.cancelForExternalDriver()
+                    }
                     else -> Unit
                 }
             }
@@ -258,17 +262,7 @@ class PolarH10BleService : Service() {
                 polarSdkWrapper.connectionState,
                 bleManager.connectionState
             ) { sdkState, nativeState ->
-                when {
-                    sdkState is BleConnectionState.Connected -> sdkState
-                    nativeState is BleConnectionState.Connected -> nativeState
-                    sdkState is BleConnectionState.Connecting -> sdkState
-                    nativeState is BleConnectionState.Connecting -> nativeState
-                    sdkState is BleConnectionState.Scanning -> sdkState
-                    nativeState is BleConnectionState.Scanning -> nativeState
-                    sdkState is BleConnectionState.Error -> sdkState
-                    nativeState is BleConnectionState.Error -> nativeState
-                    else -> BleConnectionState.Disconnected
-                }
+                BleDriverCoordinator.resolveConnectionState(sdkState, nativeState)
             }.distinctUntilChanged().collect { state ->
                 if (state is BleConnectionState.Connected) {
                     everConnectedThisSession = true
@@ -431,13 +425,13 @@ class PolarH10BleService : Service() {
         if (sdkState is BleConnectionState.Connected ||
             nativeState is BleConnectionState.Connected ||
             sdkState is BleConnectionState.Connecting ||
+            nativeState is BleConnectionState.Connecting ||
             sdkState is BleConnectionState.Scanning
         ) {
             return
         }
         nativeFallbackActive = false
-        bleManager.stopScan()
-        bleManager.disconnect() // ensure native fallback is fully detached before SDK scan
+        bleManager.cancelForExternalDriver()
         polarSdkWrapper.startDiscovery(autoRetryOnTimeout = true)
     }
 

@@ -1,6 +1,6 @@
 # Polar ECG Clinical
 
-Clinical-grade Polar H10 electrophysiology & cardiology diagnostic workstation for Android, built with Google AI Studio (Kotlin + Jetpack Compose).
+Clinical-grade Polar H10 electrophysiology & cardiology diagnostic workstation for Android (Kotlin + Jetpack Compose).
 
 Features real-time BLE streaming, 24/7 Holter recording, extrasystole detection (VEB/SVEB couplets, bigeminy), P-Q-R-S-T wave analysis, HRV, and EDR. See `APP_FEATURES_AND_TESTING_GUIDE.md` for the full feature list and testing instructions.
 
@@ -14,6 +14,10 @@ Features real-time BLE streaming, 24/7 Holter recording, extrasystole detection 
 4. Run the app on an emulator or a physical device with a Polar H10 sensor.
 
 ## Version Notes
+
+- **v1.7**
+  - **Rounded dark glass-inspired UI** — dark graphite surfaces, orange accent, 18.dp rounded corners, icon-only single-line snapshot actions (Inspect / Export PDF / Remove FP), dark gradient heart launcher icon, and working Remove FP directly from the live screen.
+  - **Crash-safe recording fixes** — failed Room chunk writes now restore unpersisted samples in chronological order and surface a warning instead of silently dropping them; `stopRecording` closes ingestion before the final flush so the last samples cannot be stranded in memory; final analysis/summary errors no longer leave a session stuck in `RECORDING`.
 
 - **v1.6**
   - **Clean PMD shutdown on disconnect** — explicitly stop ECG and ACC PMD measurements before closing the GATT link, with a 300 ms settle, so the H10 releases its streaming state and notifications tear down without `GATT_FAILURE 257` / `ERROR_ALREADY_IN_STATE` on the next connect.

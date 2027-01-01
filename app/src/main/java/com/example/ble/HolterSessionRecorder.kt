@@ -539,23 +539,65 @@ class HolterSessionRecorder(
 
             if (ecgBatch.isEmpty() && accBatch.isEmpty() && hrBatch.isEmpty() && gapBatch.isEmpty()) return@withLock
 
-            try {
-                if (ecgBatch.isNotEmpty()) {
+            var writeError: Exception? = null
+            var ecgWritten = false
+            var accWritten = false
+            var hrWritten = false
+            var gapsWritten = false
+
+            if (ecgBatch.isNotEmpty()) {
+                try {
                     repository.insertEcgChunk(sid, nextEcgChunkIndex++, ecgBatch)
                     persistedEcgCount += ecgBatch.size
+                    ecgWritten = true
+                } catch (e: Exception) {
+                    writeError = e
                 }
-                if (accBatch.isNotEmpty()) {
+            }
+            if (accBatch.isNotEmpty()) {
+                try {
                     repository.insertAccChunk(sid, nextAccChunkIndex++, accBatch)
                     persistedAccCount += accBatch.size
+                    accWritten = true
+                } catch (e: Exception) {
+                    if (writeError == null) writeError = e
                 }
-                if (hrBatch.isNotEmpty()) {
+            }
+            if (hrBatch.isNotEmpty()) {
+                try {
                     repository.insertHrChunk(sid, nextHrChunkIndex++, hrBatch)
                     persistedHrCount += hrBatch.size
+                    hrWritten = true
+                } catch (e: Exception) {
+                    if (writeError == null) writeError = e
                 }
-                for (g in gapBatch) {
-                    repository.insertGapIgnore(g)
+            }
+            if (gapBatch.isNotEmpty()) {
+                try {
+                    for (g in gapBatch) {
+                        repository.insertGapIgnore(g)
+                    }
+                    gapsWritten = true
+                } catch (e: Exception) {
+                    if (writeError == null) writeError = e
                 }
+            }
 
+            // Never drop samples on a failed write: restore only the batches that were
+            // not persisted so the next flush can retry them in chronological order.
+            val failedEcg = ecgBatch.takeUnless { ecgWritten }.orEmpty()
+            val failedAcc = accBatch.takeUnless { accWritten }.orEmpty()
+            val failedHr = hrBatch.takeUnless { hrWritten }.orEmpty()
+            val failedGaps = gapBatch.takeUnless { gapsWritten }.orEmpty()
+            if (writeError != null) {
+                restorePendingBatches(failedEcg, failedAcc, failedHr, failedGaps)
+                val detail = writeError?.message ?: "Unknown storage error"
+                Log.e(TAG, "Error flushing 10s chunks to Room for session $sid: $detail", writeError)
+                _lastStatusMessage.value = "Save failed ($detail); samples kept for retry — check storage"
+                return@withLock
+            }
+
+            try {
                 val anchorStart = if (firstRecordedSampleMs > 0L) firstRecordedSampleMs else recordingStartMs
                 val endTs = latestSampleMs.coerceAtLeast(anchorStart)
                 val recordedSec = ((endTs - anchorStart) / 1000L).coerceAtLeast(0L)
@@ -572,7 +614,8 @@ class HolterSessionRecorder(
                     triggerAnalysisForSession = sid
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Error flushing 10s chunks to Room for session $sid: ${e.message}", e)
+                Log.e(TAG, "Error updating progress for session $sid: ${e.message}", e)
+                _lastStatusMessage.value = "Save warning (${e.message ?: "progress update failed"}); recorded samples are stored"
             }
         }
 
@@ -580,6 +623,36 @@ class HolterSessionRecorder(
         if (sidToAnalyze != null) {
             scope.launch(Dispatchers.Default) {
                 analyzePendingWindows(sidToAnalyze, 130f, lastSkinContact, flushTail = false)
+            }
+        }
+    }
+
+    /**
+     * Puts unpersisted batches back at the front of the pending queues (oldest first)
+     * so they are retried on the next flush without overwriting newer samples.
+     */
+    private fun restorePendingBatches(
+        ecg: List<EcgSample>,
+        acc: List<AccSample>,
+        hr: List<HrLogSample>,
+        gaps: List<GapRecordEntity>
+    ) {
+        if (ecg.isEmpty() && acc.isEmpty() && hr.isEmpty() && gaps.isEmpty()) return
+        synchronized(bufferLock) {
+            if (ecg.isNotEmpty()) {
+                pendingEcg.addAll(0, ecg)
+                while (pendingEcg.size > ECG_CHUNK_HARD_CAP) pendingEcg.removeAt(0)
+            }
+            if (acc.isNotEmpty()) {
+                pendingAcc.addAll(0, acc)
+                while (pendingAcc.size > ACC_CHUNK_HARD_CAP) pendingAcc.removeAt(0)
+            }
+            if (hr.isNotEmpty()) {
+                pendingHr.addAll(0, hr)
+                while (pendingHr.size > HR_CHUNK_HARD_CAP) pendingHr.removeAt(0)
+            }
+            if (gaps.isNotEmpty()) {
+                pendingGaps.addAll(0, gaps)
             }
         }
     }
@@ -602,15 +675,28 @@ class HolterSessionRecorder(
         }
         val startMs = recordingStartMs
 
+        // Stop accepting new samples under the same lock used by ingestion so the final
+        // flush captures a complete, stable set of buffered samples and nothing is
+        // buffered afterwards (which would otherwise sit until the next start clears it).
+        synchronized(bufferLock) {
+            _isRecording.value = false
+        }
         flushPendingChunks(flushAll = true)
 
-        _isRecording.value = false
         val finalized = dbWriteMutex.withLock {
             val existing = repository.getSessionById(sid)
             val fs = existing?.sampleRateHz ?: 130f
 
-            // Run remaining 5-minute overlapping analysis windows through end of recording
-            analyzePendingWindows(sid, fs, bleContactDetected, flushTail = true)
+            // Run remaining 5-minute overlapping analysis windows through end of recording.
+            // If analysis fails, the raw ECG/ACC/HR data is already persisted, so still
+            // finalize the session as COMPLETE instead of leaving it stuck as RECORDING.
+            var analysisError: String? = null
+            try {
+                analyzePendingWindows(sid, fs, bleContactDetected, flushTail = true)
+            } catch (e: Exception) {
+                analysisError = e.message ?: "Unknown analysis error"
+                Log.e(TAG, "Final analysis failed for session $sid: $analysisError", e)
+            }
 
             val totalEcg = repository.getTotalEcgSampleCount(sid)
             val totalAcc = repository.getTotalAccSampleCount(sid)
@@ -626,7 +712,13 @@ class HolterSessionRecorder(
             val analyzableSec = ((recordedSec * 1000L - totalGapMs).coerceAtLeast(0L)) / 1000L
             val lastMs = bounds?.second ?: existing?.lastUpdatedMs ?: startMs
 
-            val summary = computeFullSessionSummaryFromDb(sid)
+            val summary = try {
+                computeFullSessionSummaryFromDb(sid)
+            } catch (e: Exception) {
+                Log.e(TAG, "Final summary failed for session $sid: ${e.message}", e)
+                analysisError = analysisError ?: (e.message ?: "Unknown summary error")
+                StreamingSummary(0, 0, 0, 0, 0, 0, 0, 0f, 0f)
+            }
             val title = existing?.title ?: buildSessionTitle(startMs)
             val completed = RecordingSessionEntity(
                 sessionId = sid,
@@ -655,17 +747,27 @@ class HolterSessionRecorder(
                 gapCount = gapCnt,
                 analysisCursorMs = lastMs
             )
-            repository.saveSession(completed)
+            try {
+                repository.saveSession(completed)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to mark session $sid COMPLETE: ${e.message}", e)
+                _lastStatusMessage.value = "Save warning (${e.message ?: "unable to finalize session"}); raw samples are stored"
+                return@withLock existing
+            }
 
             currentSessionId = null
             _activeSessionId.value = null
             _recordingDurationSeconds.value = 0L
             _lastCompletedSessionId.value = sid
             prefs.edit().remove(KEY_ACTIVE_SESSION_ID).apply()
-            _lastStatusMessage.value = "Saved recording ($title) • $totalEcg ECG samples"
+            _lastStatusMessage.value = if (analysisError != null) {
+                "Saved recording ($title) • $totalEcg ECG samples • analysis warning: $analysisError"
+            } else {
+                "Saved recording ($title) • $totalEcg ECG samples"
+            }
             Log.i(
                 TAG,
-                "Completed session $sid (recorded=${recordedSec}s, analyzable=${analyzableSec}s, gaps=$gapCnt, beats=${summary.totalBeats})"
+                "Completed session $sid (recorded=${recordedSec}s, analyzable=${analyzableSec}s, gaps=$gapCnt, beats=${summary.totalBeats}, analysisError=$analysisError)"
             )
             completed
         }

@@ -15,6 +15,12 @@ Features real-time BLE streaming, 24/7 Holter recording, extrasystole detection 
 
 ## Version Notes
 
+- **v1.3**
+  - **Polar H10 connect-then-disconnect fix** — upgraded the official Polar BLE SDK to 9.1.0 (minSdk 26) and replaced the legacy RxJava wrapper with the SDK 9 coroutine/Flow APIs and typed disconnect diagnostics.
+  - **Single connection owner** — the SDK's built-in automatic reconnection now owns brief RF drops; our recovery watchdog only runs after the SDK closes a session, and the native GATT fallback runs strictly one at a time with a cooldown so the two drivers never contend for the H10.
+  - **Stable ECG streaming** — selects one concrete ECG setting from the device's available settings (the previous code passed multi-valued options), starts streams idempotently once per connection, and no longer forcibly disconnects BLE when a stream stalls; instead it retries once and shows an actionable diagnostic.
+  - If another phone is also connected to the same H10, enable **2 receiving BLE devices** in Polar Flow/Beat; if pairing fails, forget the H10 in Android Bluetooth settings, wear the strap, and pair again.
+
 - **v1.2**
   - **Dark Mode toggle** in Advanced Settings (light clinical high-contrast theme remains the default; choice is saved across restarts).
   - **Persistent Live ECG Tools settings** — `60s (6 Rows)` / `Single Sweep`, sweep speed, gain, and calipers stay as set across tab switches and app restarts.

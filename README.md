@@ -15,6 +15,12 @@ Features real-time BLE streaming, 24/7 Holter recording, extrasystole detection 
 
 ## Version Notes
 
+- **v1.4**
+  - **Stale-callback and reconnect-loop guards** — generation-based `ConnectionSessionGuard` rejects late `deviceConnected`/`deviceDisconnected` callbacks from superseded sessions, plus a 450 ms reconnect settle delay and single-flight recovery watchdog.
+  - **Single PMD streaming master** — Polar ECG streaming starts strictly before ACC (deferred until the first real ECG frame), with gentle retry backoff for slow PMD negotiation when another app/phone shares the H10; stale PMD state errors no longer trigger a default-settings retry storm.
+  - **Strict driver mutual exclusion** — `BleDriverCoordinator` cancels the native fallback as soon as the Polar SDK starts connecting, and waits 2.5 s before handing connection ownership back after a native fallback drop.
+  - Added 9 pure-Kotlin connection-policy regression tests (66 total unit tests).
+
 - **v1.3**
   - **Polar H10 connect-then-disconnect fix** — upgraded the official Polar BLE SDK to 9.1.0 (minSdk 26) and replaced the legacy RxJava wrapper with the SDK 9 coroutine/Flow APIs and typed disconnect diagnostics.
   - **Single connection owner** — the SDK's built-in automatic reconnection now owns brief RF drops; our recovery watchdog only runs after the SDK closes a session, and the native GATT fallback runs strictly one at a time with a cooldown so the two drivers never contend for the H10.

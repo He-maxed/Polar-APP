@@ -153,9 +153,12 @@ class PolarH10BleService : Service() {
     private var everConnectedThisSession = false
     private var healthAlertJob: Job? = null
     @Volatile
+    private var wantConnection = false
+    @Volatile
     private var nativeFallbackActive = false
     @Volatile
     private var lastDriverHandoffWallMs = 0L
+    private var driverHandoffJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -175,35 +178,31 @@ class PolarH10BleService : Service() {
         polarSdkWrapper.onSdkDiscoveryFallbackNeeded = {
             val sdkState = polarSdkWrapper.connectionState.value
             val nativeState = bleManager.connectionState.value
-            val sdkBusy = sdkState is BleConnectionState.Connected ||
-                sdkState is BleConnectionState.Connecting ||
-                sdkState is BleConnectionState.Scanning
-            val nativeBusy = nativeState is BleConnectionState.Connected ||
-                nativeState is BleConnectionState.Connecting ||
-                nativeState is BleConnectionState.Scanning
             val now = System.currentTimeMillis()
-            if (!sdkBusy && !nativeBusy && !polarSdkWrapper.isUserDisconnected &&
+            if (wantConnection &&
+                BleDriverCoordinator.shouldLaunchNativeFallback(sdkState, nativeState) &&
                 now - lastDriverHandoffWallMs > 15_000L
             ) {
-                Log.i(TAG, "Polar SDK discovery timed out/failed; launching native BLE fallback")
+                Log.i(TAG, "Polar SDK discovery exhausted; handing off exclusively to native BLE fallback")
                 lastDriverHandoffWallMs = now
                 nativeFallbackActive = true
                 polarSdkWrapper.setAutoReconnectEnabled(false)
                 bleManager.startScan(autoRescan = false)
             } else {
-                Log.d(TAG, "Skipping native BLE fallback (sdkBusy=$sdkBusy nativeBusy=$nativeBusy)")
+                Log.d(TAG, "Skipping native BLE fallback (sdk=$sdkState native=$nativeState)")
             }
         }
 
-        // Prevent dual active connections: prefer official Polar SDK, stop the other driver completely.
+        // Strict mutual exclusion: cancel the other driver as soon as one starts connecting or connects.
         // Running SDK + native GATT against the same Polar H10 causes PMD/notification contention and disconnects.
         scope.launch {
             polarSdkWrapper.connectionState.collect { state ->
-                if (state is BleConnectionState.Connected) {
+                if (BleDriverCoordinator.shouldCancelNative(state)) {
                     nativeFallbackActive = false
+                    driverHandoffJob?.cancel()
                     val nativeState = bleManager.connectionState.value
                     if (nativeState !is BleConnectionState.Disconnected) {
-                        Log.i(TAG, "SDK connected; stopping native fallback driver to prevent dual-connection conflict")
+                        Log.i(TAG, "SDK ${state::class.simpleName}; stopping native fallback driver")
                         bleManager.stopScan()
                         bleManager.disconnect()
                     }
@@ -225,20 +224,26 @@ class PolarH10BleService : Service() {
                         }
                     }
                     is BleConnectionState.Disconnected, is BleConnectionState.Error -> {
-                        // Hand ownership back to the official SDK when the native fallback drops
+                        // Hand ownership back to the official SDK only after a settle delay so the
+                        // two drivers never ping-pong connection ownership.
                         if (nativeFallbackActive) {
                             nativeFallbackActive = false
-                            val sdkState = polarSdkWrapper.connectionState.value
-                            if (sdkState !is BleConnectionState.Connected &&
-                                sdkState !is BleConnectionState.Connecting &&
-                                sdkState !is BleConnectionState.Scanning &&
-                                !polarSdkWrapper.isUserDisconnected &&
-                                hasBluetoothPermissions()
-                            ) {
-                                Log.i(TAG, "Native fallback ended; handing connection ownership back to Polar SDK")
-                                lastDriverHandoffWallMs = System.currentTimeMillis()
-                                bleManager.stopScan()
-                                polarSdkWrapper.startDiscovery(autoRetryOnTimeout = true)
+                            driverHandoffJob?.cancel()
+                            driverHandoffJob = scope.launch {
+                                delay(2_500L)
+                                if (wantConnection &&
+                                    BleDriverCoordinator.shouldLaunchNativeFallback(
+                                        polarSdkWrapper.connectionState.value,
+                                        bleManager.connectionState.value
+                                    ) &&
+                                    !polarSdkWrapper.isUserDisconnected &&
+                                    hasBluetoothPermissions()
+                                ) {
+                                    Log.i(TAG, "Native fallback ended; handing connection ownership back to Polar SDK")
+                                    lastDriverHandoffWallMs = System.currentTimeMillis()
+                                    bleManager.stopScan()
+                                    polarSdkWrapper.startDiscovery(autoRetryOnTimeout = true)
+                                }
                             }
                         }
                     }
@@ -419,25 +424,35 @@ class PolarH10BleService : Service() {
             Log.w(TAG, "startScan blocked cleanly until Bluetooth permissions are granted")
             return
         }
+        wantConnection = true
+        driverHandoffJob?.cancel()
+        val sdkState = polarSdkWrapper.connectionState.value
+        val nativeState = bleManager.connectionState.value
+        if (sdkState is BleConnectionState.Connected ||
+            nativeState is BleConnectionState.Connected ||
+            sdkState is BleConnectionState.Connecting ||
+            sdkState is BleConnectionState.Scanning
+        ) {
+            return
+        }
         nativeFallbackActive = false
         bleManager.stopScan()
         bleManager.disconnect() // ensure native fallback is fully detached before SDK scan
-        val sdkState = polarSdkWrapper.connectionState.value
-        val nativeState = bleManager.connectionState.value
-        if (sdkState is BleConnectionState.Connected || nativeState is BleConnectionState.Connected) {
-            return
-        }
         polarSdkWrapper.startDiscovery(autoRetryOnTimeout = true)
     }
 
     private fun stopScanInternal() {
+        wantConnection = false
         nativeFallbackActive = false
+        driverHandoffJob?.cancel()
         polarSdkWrapper.stopDiscovery()
         bleManager.disconnect()
     }
 
     private fun disconnectInternal() {
+        wantConnection = false
         nativeFallbackActive = false
+        driverHandoffJob?.cancel()
         everConnectedThisSession = false
         DeviceHealthAlertManager.clearAlert(this, HealthAlertType.SENSOR_DISCONNECTED)
         DeviceHealthAlertManager.clearAlert(this, HealthAlertType.POOR_SKIN_CONTACT)
@@ -895,6 +910,8 @@ class PolarH10BleService : Service() {
         if (::bleManager.isInitialized) {
             bleManager.cleanup()
         }
+        driverHandoffJob?.cancel()
+        driverHandoffJob = null
         healthAlertJob?.cancel()
         healthAlertJob = null
         wakeLockRenewalJob?.cancel()

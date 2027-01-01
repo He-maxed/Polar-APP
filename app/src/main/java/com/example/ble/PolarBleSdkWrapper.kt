@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.example.dsp.EcgFilter
 import com.example.model.AccSample
+import com.polar.androidcommunications.api.ble.exceptions.BleControlPointCommandError
+import com.polar.androidcommunications.api.ble.model.gatt.client.pmd.PmdControlPointResponse
 import com.example.model.EcgSample
 import com.polar.sdk.api.PolarBleApi
 import com.polar.sdk.api.PolarBleApiCallback
@@ -35,15 +37,15 @@ import java.util.Locale
 /**
  * Official Polar BLE SDK Wrapper for Polar H10 heart rate & ECG sensors.
  *
- * Uses Polar BLE SDK 9.x coroutine/Flow APIs with a single reconnect owner:
- * - The SDK's own automatic reconnection handles brief RF drops (its session parks
- *   until the H10 advertises again). Our watchdog only runs after the SDK reports
- *   a closed session or a failed/expired discovery, so the two never issue
- *   concurrent connectToDevice()/searchForDevice() calls.
- * - Streaming is started once per connection via feature readiness and is idempotent.
- * - Typed disconnect diagnostics are logged and surfaced when pairing/encryption fails.
- * - No forced disconnect from the stream watchdog; silent streams are retried once
- *   and reported rather than severing a healthy BLE link.
+ * Uses Polar BLE SDK 9.x coroutine/Flow APIs with strict single-owner connection control:
+ * - ConnectionSessionGuard rejects stale BLE callbacks from superseded sessions/generations
+ *   so a late disconnect can never wipe a newer live connection or trigger a reconnect loop.
+ * - The SDK's own automatic reconnection owns brief RF drops (parks session until the H10
+ *   advertises again). Our watchdog runs only after a closed session or failed discovery.
+ * - ECG is started strictly before ACC (H10 PMD allows one streaming master at a time),
+ *   using one concrete selected setting from requestStreamSettings().
+ * - The stream watchdog never severs a healthy BLE link; it retries ECG with backoff and
+ *   surfaces an actionable diagnostic when pairing/2-device BLE is at fault.
  */
 class PolarBleSdkWrapper(private val context: Context) {
 
@@ -52,9 +54,13 @@ class PolarBleSdkWrapper(private val context: Context) {
     }
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob() + exceptionHandler)
 
+    private val sessionGuard = ConnectionSessionGuard()
+    private val watchdogPolicy = EcgStreamWatchdogPolicy()
+
     private var scanJob: Job? = null
     private var ecgJob: Job? = null
     private var accJob: Job? = null
+    private var accStartJob: Job? = null
     private var reconnectJob: Job? = null
     private var scanTimeoutJob: Job? = null
     private var streamWatchdogJob: Job? = null
@@ -94,13 +100,9 @@ class PolarBleSdkWrapper(private val context: Context) {
     val discoveredDevices: StateFlow<List<PolarDeviceInfo>> = _discoveredDevices.asStateFlow()
 
     @Volatile
-    private var connectedDeviceId: String? = null
-    @Volatile
     private var connectedDeviceName: String = "Polar H10"
     @Volatile
     private var lastDesiredDeviceId: String? = null
-    @Volatile
-    private var userInitiatedDisconnect: Boolean = false
     @Volatile
     private var lastEcgSampleWallMs: Long = 0L
     @Volatile
@@ -112,6 +114,8 @@ class PolarBleSdkWrapper(private val context: Context) {
     @Volatile
     private var streamingStartedForDevice: String? = null
     @Volatile
+    private var accStartedForDevice: String? = null
+    @Volatile
     private var lastNativeFallbackWallMs: Long = 0L
     private var reconnectAttempt: Int = 0
 
@@ -121,7 +125,7 @@ class PolarBleSdkWrapper(private val context: Context) {
 
     /** True after an explicit user Disconnect or service cleanup. */
     val isUserDisconnected: Boolean
-        get() = userInitiatedDisconnect
+        get() = sessionGuard.userInitiatedDisconnect
 
     var onSdkDiscoveryFallbackNeeded: (() -> Unit)? = null
 
@@ -158,9 +162,10 @@ class PolarBleSdkWrapper(private val context: Context) {
         connectedDeviceName = prefs.getString("last_polar_device_name", "Polar H10") ?: "Polar H10"
 
         try {
-            // Keep Polar filter enabled so searchForDevice() only reports genuine Polar sensors.
-            api.setPolarFilter(true)
-            // SDK own automatic reconnection is the sole reconnect controller for brief drops.
+            // Matches the official Polar sample: allow discovery of all advertising Polar sensors.
+            api.setPolarFilter(false)
+            // SDK own automatic reconnection owns brief RF drops; our guard-gated watchdog
+            // handles closed sessions only, so the two never issue concurrent connect calls.
             api.setAutomaticReconnection(true)
             api.setApiLogger { message -> Log.d("PolarSdkLogger", message) }
 
@@ -170,14 +175,15 @@ class PolarBleSdkWrapper(private val context: Context) {
                     if (!powered) {
                         stopDiscoveryInternal(keepReconnect = true)
                         _connectionState.value = BleConnectionState.Error("Bluetooth is disabled. Turn on Bluetooth to stream Live ECG.")
-                    } else if (!userInitiatedDisconnect && autoReconnectEnabled && lastDesiredDeviceId != null) {
+                    } else if (!sessionGuard.userInitiatedDisconnect && autoReconnectEnabled && lastDesiredDeviceId != null) {
                         startAutoReconnectWatchdog()
                     }
                 }
 
                 override fun deviceConnecting(polarDeviceInfo: PolarDeviceInfo) {
+                    if (sessionGuard.userInitiatedDisconnect) return
                     val name = polarDeviceInfo.name.ifEmpty { "Polar H10 (${polarDeviceInfo.deviceId})" }
-                    Log.i(TAG, "Connecting to Polar device: $name")
+                    Log.i(TAG, "Connecting to Polar device: $name [${polarDeviceInfo.deviceId}]")
                     sdkConnectingWallMs = System.currentTimeMillis()
                     connectedDeviceName = name
                     rememberDesiredDevice(polarDeviceInfo.deviceId, name)
@@ -185,37 +191,53 @@ class PolarBleSdkWrapper(private val context: Context) {
                 }
 
                 override fun deviceConnected(polarDeviceInfo: PolarDeviceInfo) {
+                    val deviceId = polarDeviceInfo.deviceId
+                    val gen = sessionGuard.onDeviceConnected(deviceId)
+                    if (gen < 0L) {
+                        Log.i(TAG, "Ignoring late deviceConnected for $deviceId after user disconnect")
+                        try {
+                            api.disconnectFromDevice(deviceId)
+                        } catch (_: Exception) {
+                        }
+                        return
+                    }
+
                     val name = polarDeviceInfo.name.ifEmpty { "Polar H10" }
-                    Log.i(TAG, "Connected to Polar device: $name [${polarDeviceInfo.deviceId}]")
+                    Log.i(TAG, "Connected to Polar device: $name [$deviceId] (gen=$gen)")
                     reconnectJob?.cancel()
                     scanTimeoutJob?.cancel()
                     stopDiscoveryInternal(keepReconnect = false)
                     reconnectAttempt = 0
                     sdkConnectingWallMs = 0L
                     connectedDeviceName = name
-                    connectedDeviceId = polarDeviceInfo.deviceId
                     connectedWallMs = System.currentTimeMillis()
                     lastEcgSampleWallMs = 0L
                     streamingStartedForDevice = null
-                    rememberDesiredDevice(polarDeviceInfo.deviceId, name)
+                    accStartedForDevice = null
+                    rememberDesiredDevice(deviceId, name)
                     ecgClockAligner.reset()
                     accClockAligner.reset()
                     _connectionState.value = BleConnectionState.Connected(name, isStreaming = false)
-                    startStreamWatchdog(polarDeviceInfo.deviceId)
+                    startStreamWatchdog(deviceId, gen)
                 }
 
                 override fun deviceDisconnected(polarDeviceInfo: PolarDeviceInfo, info: PolarBleDisconnectInfo) {
+                    val deviceId = polarDeviceInfo.deviceId
+                    val decision = sessionGuard.onDeviceDisconnected(deviceId)
                     Log.i(
                         TAG,
-                        "Disconnected from Polar device: ${polarDeviceInfo.deviceId} " +
+                        "Disconnected from Polar device: $deviceId " +
                             "(reason=${info.reason}, recovery=${info.recoveryAction}, gatt=${info.gattStatus}, " +
-                            "userInitiated=$userInitiatedDisconnect)"
+                            "ignore=${decision.shouldIgnore}, reconnect=${decision.shouldReconnect}, " +
+                            "userInit=${sessionGuard.userInitiatedDisconnect})"
                     )
+                    if (decision.shouldIgnore) return
+
                     streamWatchdogJob?.cancel()
                     stopEcgStreaming()
                     stopAccStreaming()
                     streamingStartedForDevice = null
-                    connectedDeviceId = null
+                    accStartedForDevice = null
                     sdkConnectingWallMs = 0L
                     _currentHeartRate.value = 0
                     _batteryLevel.value = 0
@@ -224,7 +246,7 @@ class PolarBleSdkWrapper(private val context: Context) {
                     ecgClockAligner.reset()
                     accClockAligner.reset()
 
-                    if (userInitiatedDisconnect || !autoReconnectEnabled) {
+                    if (!decision.shouldReconnect || !autoReconnectEnabled) {
                         _connectionState.value = BleConnectionState.Disconnected
                         return
                     }
@@ -239,8 +261,8 @@ class PolarBleSdkWrapper(private val context: Context) {
                         }
                         else -> {
                             // SDK parks its session and retries internally when auto-reconnect is on.
-                            // Start our recovery watchdog only as a bounded fallback; it never calls
-                            // connectToDevice() while the SDK is already connecting/reconnecting.
+                            // Start our recovery watchdog only as a bounded fallback; it respects
+                            // the settle delay and never calls connectToDevice while SDK is connecting.
                             _connectionState.value = BleConnectionState.Connecting("$connectedDeviceName (Reconnecting)")
                             startAutoReconnectWatchdog()
                         }
@@ -253,7 +275,7 @@ class PolarBleSdkWrapper(private val context: Context) {
                 ) {
                     Log.i(TAG, "Feature ready for $identifier: $feature")
                     if (feature == PolarBleApi.PolarBleSdkFeature.FEATURE_POLAR_ONLINE_STREAMING) {
-                        ensureStreamsStarted(identifier)
+                        ensureStreamsStarted(identifier, sessionGuard.currentGeneration)
                     }
                 }
 
@@ -264,7 +286,7 @@ class PolarBleSdkWrapper(private val context: Context) {
                 ) {
                     Log.i(TAG, "Features readiness for $identifier: ready=$ready unavailable=$unavailable")
                     if (PolarBleApi.PolarBleSdkFeature.FEATURE_POLAR_ONLINE_STREAMING in ready) {
-                        ensureStreamsStarted(identifier)
+                        ensureStreamsStarted(identifier, sessionGuard.currentGeneration)
                     }
                 }
 
@@ -286,11 +308,13 @@ class PolarBleSdkWrapper(private val context: Context) {
                     identifier: String,
                     data: PolarHrData.PolarHrSample
                 ) {
+                    if (sessionGuard.userInitiatedDisconnect || sessionGuard.connectedDeviceId == null) return
                     _currentHeartRate.value = data.hr
                     _skinContactStatus.value = if (data.contactStatusSupported) data.contactStatus else null
                 }
 
                 override fun batteryLevelReceived(identifier: String, level: Int) {
+                    if (sessionGuard.userInitiatedDisconnect || sessionGuard.connectedDeviceId == null) return
                     Log.i(TAG, "Battery level for $identifier: $level%")
                     _batteryLevel.value = level
                 }
@@ -310,29 +334,47 @@ class PolarBleSdkWrapper(private val context: Context) {
     }
 
     /**
-     * Idempotent stream startup: starts ECG and ACC exactly once per connected device.
+     * Idempotent stream startup: starts ECG exactly once per active connection generation.
+     * ACC is deliberately deferred until the first real ECG frame arrives.
      */
-    private fun ensureStreamsStarted(deviceId: String) {
-        if (userInitiatedDisconnect || connectedDeviceId != deviceId) return
-        if (streamingStartedForDevice == deviceId && ecgJob?.isActive == true) return
+    private fun ensureStreamsStarted(deviceId: String, gen: Long, isRetry: Boolean = false) {
+        if (!sessionGuard.isConnectedTo(deviceId, gen)) return
+        if (!isRetry && streamingStartedForDevice == deviceId && ecgJob?.isActive == true) return
         streamingStartedForDevice = deviceId
-        startEcgStreaming(deviceId)
-        startAccStreaming(deviceId)
+        watchdogPolicy.onEcgStartAttempted(System.currentTimeMillis(), isRetry = isRetry)
+        startEcgStreaming(deviceId, gen)
+    }
+
+    private fun scheduleAccStartAfterEcg(deviceId: String, gen: Long) {
+        if (accStartedForDevice == deviceId || accStartJob?.isActive == true) return
+        accStartedForDevice = deviceId
+        accStartJob = scope.launch {
+            delay(300L)
+            if (isActive && sessionGuard.isConnectedTo(deviceId, gen)) {
+                startAccStreaming(deviceId, gen)
+            }
+        }
     }
 
     /**
      * Bounded fallback recovery after the SDK has closed its session or discovery failed.
-     * Never runs concurrently with an active SDK connection attempt.
+     * Single-flight and generation-guarded; never runs concurrently with an SDK connect.
      */
     private fun startAutoReconnectWatchdog() {
-        if (userInitiatedDisconnect || !autoReconnectEnabled) return
+        if (sessionGuard.userInitiatedDisconnect || !autoReconnectEnabled) return
         if (reconnectJob?.isActive == true) return
 
         reconnectJob = scope.launch {
-            while (isActive && !userInitiatedDisconnect && autoReconnectEnabled && connectedDeviceId == null) {
+            while (isActive && !sessionGuard.userInitiatedDisconnect && autoReconnectEnabled &&
+                sessionGuard.connectedDeviceId == null
+            ) {
+                val settleMs = sessionGuard.requiredReconnectSettleDelayMs()
+                if (settleMs > 0L) delay(settleMs)
                 // Give the SDK's own parked-session auto-reconnect time to succeed first.
                 delay(5000L)
-                if (userInitiatedDisconnect || !autoReconnectEnabled || connectedDeviceId != null) break
+                if (sessionGuard.userInitiatedDisconnect || !autoReconnectEnabled ||
+                    sessionGuard.connectedDeviceId != null
+                ) break
                 if (System.currentTimeMillis() - sdkConnectingWallMs < 12000L) continue
 
                 reconnectAttempt++
@@ -340,20 +382,29 @@ class PolarBleSdkWrapper(private val context: Context) {
 
                 // Phase 1: one direct connect for a known device whose session was closed.
                 if (targetId != null && reconnectAttempt == 1) {
+                    val connectGen = sessionGuard.beginConnect(targetId)
                     try {
-                        Log.i(TAG, "Direct recovery connect to $targetId (attempt #$reconnectAttempt)")
+                        Log.i(TAG, "Direct recovery connect to $targetId (attempt #$reconnectAttempt, gen=$connectGen)")
                         _connectionState.value = BleConnectionState.Connecting("$connectedDeviceName (Retry #$reconnectAttempt)")
+                        stopDiscoveryInternal(keepReconnect = true)
                         api.connectToDevice(targetId)
                     } catch (e: Exception) {
                         Log.w(TAG, "Direct recovery connect failed safely: ${e.message}")
+                        sessionGuard.clearPendingWithoutDisconnect()
                     }
-                    delay(5000L)
-                    if (userInitiatedDisconnect || !autoReconnectEnabled || connectedDeviceId != null) break
+                    delay(6000L)
+                    if (sessionGuard.userInitiatedDisconnect || !autoReconnectEnabled ||
+                        sessionGuard.connectedDeviceId != null
+                    ) break
+                    if (sessionGuard.isGenerationCurrent(connectGen)) {
+                        sessionGuard.clearPendingWithoutDisconnect()
+                    }
                     if (System.currentTimeMillis() - sdkConnectingWallMs < 12000L) continue
                 }
 
                 // Phase 2: active BLE rescanning for the H10 returning in range.
                 Log.i(TAG, "Starting active BLE rescan cycle #$reconnectAttempt for Polar H10...")
+                val scanGen = sessionGuard.beginScan()
                 _connectionState.value = BleConnectionState.Scanning
                 var foundMatch = false
                 stopDiscoveryInternal(keepReconnect = true)
@@ -361,13 +412,18 @@ class PolarBleSdkWrapper(private val context: Context) {
                 try {
                     scanJob = scope.launch {
                         api.searchForDevice().collect { deviceInfo ->
+                            if (!sessionGuard.isGenerationCurrent(scanGen) ||
+                                sessionGuard.userInitiatedDisconnect || !autoReconnectEnabled
+                            ) return@collect
                             val matchesTarget = targetId != null &&
                                 deviceInfo.deviceId.equals(targetId, ignoreCase = true)
                             val isPolar = deviceInfo.name.contains("Polar", ignoreCase = true) ||
                                 deviceInfo.name.contains("H10", ignoreCase = true)
-                            if ((matchesTarget || isPolar) && !foundMatch && !userInitiatedDisconnect && autoReconnectEnabled) {
+                            if ((matchesTarget || isPolar) && !foundMatch) {
                                 foundMatch = true
                                 Log.i(TAG, "H10 back in signal during rescan: ${deviceInfo.name} [${deviceInfo.deviceId}]")
+                                // Stop scanner before connectToDevice to avoid Android BLE scan/connect contention.
+                                stopDiscoveryInternal(keepReconnect = true)
                                 connect(deviceInfo.deviceId, deviceInfo.name.ifEmpty { connectedDeviceName })
                             }
                         }
@@ -377,20 +433,24 @@ class PolarBleSdkWrapper(private val context: Context) {
                 }
 
                 var waitedMs = 0L
-                while (waitedMs < 10000L && !userInitiatedDisconnect && autoReconnectEnabled &&
-                    connectedDeviceId == null && !foundMatch && scanJob?.isActive == true
+                while (waitedMs < 10000L && !sessionGuard.userInitiatedDisconnect && autoReconnectEnabled &&
+                    sessionGuard.connectedDeviceId == null && !foundMatch && scanJob?.isActive == true
                 ) {
                     delay(500L)
                     waitedMs += 500L
                 }
 
-                if (!foundMatch && connectedDeviceId == null) {
+                if (!foundMatch && sessionGuard.connectedDeviceId == null &&
+                    sessionGuard.isGenerationCurrent(scanGen)
+                ) {
                     stopDiscoveryInternal(keepReconnect = true)
                 }
-                if (userInitiatedDisconnect || !autoReconnectEnabled || connectedDeviceId != null) break
+                if (sessionGuard.userInitiatedDisconnect || !autoReconnectEnabled ||
+                    sessionGuard.connectedDeviceId != null
+                ) break
 
-                // Native GATT fallback only after repeated SDK discovery cycles fail, and with a
-                // cooldown so the two drivers never ping-pong connection ownership.
+                // Native GATT fallback only after repeated SDK discovery cycles fail, with a cooldown
+                // so the two drivers never ping-pong connection ownership.
                 if (reconnectAttempt % 3 == 0 &&
                     System.currentTimeMillis() - lastNativeFallbackWallMs > 20_000L
                 ) {
@@ -403,35 +463,48 @@ class PolarBleSdkWrapper(private val context: Context) {
     }
 
     /**
-     * Watches for silent ECG without ever severing the BLE link. Retries the stream once
-     * and surfaces an actionable message if the H10 still produces no ECG samples.
+     * Watches for silent ECG without ever severing the BLE link. Tolerates slow PMD
+     * negotiation (important when another app/phone shares the H10), retries ECG with
+     * backoff, and surfaces an actionable message if no samples arrive.
      */
-    private fun startStreamWatchdog(deviceId: String) {
+    private fun startStreamWatchdog(deviceId: String, gen: Long) {
         streamWatchdogJob?.cancel()
+        watchdogPolicy.onConnected(System.currentTimeMillis())
         streamWatchdogJob = scope.launch {
-            var retriedStream = false
-            while (isActive && !userInitiatedDisconnect && connectedDeviceId == deviceId) {
-                delay(4000L)
+            while (isActive && sessionGuard.isConnectedTo(deviceId, gen)) {
+                delay(2000L)
+                if (!sessionGuard.isConnectedTo(deviceId, gen)) break
                 val now = System.currentTimeMillis()
-                val stalledNoInitialData = lastEcgSampleWallMs == 0L && (now - connectedWallMs) > 15000L
-                val stalledMidStream = lastEcgSampleWallMs > 0L && (now - lastEcgSampleWallMs) > 20000L
-                if (stalledNoInitialData || stalledMidStream) {
-                    if (!retriedStream) {
-                        retriedStream = true
-                        Log.w(TAG, "ECG stream silent on $deviceId; restarting ECG stream once...")
-                        streamingStartedForDevice = null
-                        ensureStreamsStarted(deviceId)
-                        connectedWallMs = now
-                    } else if (lastEcgSampleWallMs == 0L || now - lastEcgSampleWallMs > 30000L) {
-                        Log.w(TAG, "ECG stream still silent on $deviceId; reporting diagnostic without disconnecting BLE")
+
+                if (!watchdogPolicy.ecgFeatureReady) {
+                    try {
+                        if (api.isFeatureReady(
+                                deviceId,
+                                PolarBleApi.PolarBleSdkFeature.FEATURE_POLAR_ONLINE_STREAMING
+                            )
+                        ) {
+                            watchdogPolicy.onEcgFeatureReady(now)
+                            ensureStreamsStarted(deviceId, gen)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+
+                when (watchdogPolicy.evaluate(now)) {
+                    EcgWatchdogAction.RETRY_ECG_STREAM -> {
+                        Log.w(TAG, "ECG stream silent on $deviceId; retrying ECG stream gently (gen=$gen)")
+                        ensureStreamsStarted(deviceId, gen, isRetry = true)
+                    }
+                    EcgWatchdogAction.RECONNECT_LINK -> {
+                        Log.w(TAG, "ECG still silent on $deviceId; reporting diagnostic without disconnecting BLE")
                         _connectionState.value = BleConnectionState.Error(
                             "Polar H10 connected but no ECG data. Moisten electrodes, wear the strap firmly, " +
-                                "or disable 2-device BLE mode in Polar Flow if another phone is connected."
+                                "close Polar Flow/Beat on this phone, or disable 2-device BLE mode in Polar Flow " +
+                                "if another phone is connected."
                         )
                         break
                     }
-                } else if (lastEcgSampleWallMs > 0L) {
-                    retriedStream = false
+                    EcgWatchdogAction.NONE -> Unit
                 }
             }
         }
@@ -441,7 +514,7 @@ class PolarBleSdkWrapper(private val context: Context) {
      * Discovers nearby Polar devices using the official Polar BLE API.
      */
     fun startDiscovery(autoRetryOnTimeout: Boolean = true) {
-        userInitiatedDisconnect = false
+        val scanGen = sessionGuard.beginScan()
         autoReconnectEnabled = true
         reconnectAttempt = 0
         try {
@@ -457,8 +530,13 @@ class PolarBleSdkWrapper(private val context: Context) {
 
         try {
             scanJob = scope.launch {
+                val settleMs = sessionGuard.requiredReconnectSettleDelayMs()
+                if (settleMs > 0L) delay(settleMs)
                 try {
                     api.searchForDevice().collect { deviceInfo ->
+                        if (!sessionGuard.isGenerationCurrent(scanGen) ||
+                            sessionGuard.userInitiatedDisconnect || !autoReconnectEnabled
+                        ) return@collect
                         if (!found.any { it.deviceId == deviceInfo.deviceId }) {
                             found.add(deviceInfo)
                             _discoveredDevices.value = ArrayList(found)
@@ -468,16 +546,18 @@ class PolarBleSdkWrapper(private val context: Context) {
                                 deviceInfo.name.contains("Polar", ignoreCase = true) ||
                                 deviceInfo.name.contains("H10", ignoreCase = true)
                             ) {
-                                connect(deviceInfo.deviceId, deviceInfo.name.ifEmpty { "Polar H10" })
+                                // Stop scanner before connectToDevice to avoid BLE contention.
                                 stopDiscoveryInternal(keepReconnect = true)
+                                connect(deviceInfo.deviceId, deviceInfo.name.ifEmpty { "Polar H10" })
                             }
                         }
                     }
                 } catch (e: Exception) {
+                    if (!sessionGuard.isGenerationCurrent(scanGen)) return@launch
                     Log.e(TAG, "Polar BLE scan failed: ${e.localizedMessage}", e)
                     _connectionState.value = BleConnectionState.Error("Scan failed: ${e.localizedMessage ?: "Check Bluetooth"}")
                     onSdkDiscoveryFallbackNeeded?.invoke()
-                    if (autoRetryOnTimeout && !userInitiatedDisconnect) {
+                    if (autoRetryOnTimeout && !sessionGuard.userInitiatedDisconnect) {
                         startAutoReconnectWatchdog()
                     }
                 }
@@ -486,10 +566,13 @@ class PolarBleSdkWrapper(private val context: Context) {
             // Watchdog timeout: if nothing connects within 12s, hand off to native BLE fallback and keep rescanning
             scanTimeoutJob = scope.launch {
                 delay(12000L)
-                if (_connectionState.value is BleConnectionState.Scanning && !userInitiatedDisconnect) {
+                if (sessionGuard.isGenerationCurrent(scanGen) &&
+                    _connectionState.value is BleConnectionState.Scanning &&
+                    !sessionGuard.userInitiatedDisconnect
+                ) {
                     stopDiscoveryInternal(keepReconnect = true)
                     onSdkDiscoveryFallbackNeeded?.invoke()
-                    if (autoRetryOnTimeout && !userInitiatedDisconnect) {
+                    if (autoRetryOnTimeout && !sessionGuard.userInitiatedDisconnect) {
                         startAutoReconnectWatchdog()
                     }
                 }
@@ -513,11 +596,12 @@ class PolarBleSdkWrapper(private val context: Context) {
 
     fun stopDiscovery() {
         reconnectJob?.cancel()
+        sessionGuard.clearPendingWithoutDisconnect()
         stopDiscoveryInternal(keepReconnect = false)
     }
 
     fun connect(deviceId: String, deviceName: String = "Polar H10") {
-        userInitiatedDisconnect = false
+        sessionGuard.beginConnect(deviceId)
         autoReconnectEnabled = true
         reconnectJob?.cancel()
         try {
@@ -529,30 +613,32 @@ class PolarBleSdkWrapper(private val context: Context) {
             api.connectToDevice(deviceId)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to connect to Polar device $deviceId", e)
+            sessionGuard.clearPendingWithoutDisconnect()
             _connectionState.value = BleConnectionState.Connecting("$deviceName (Retrying)")
             startAutoReconnectWatchdog()
         }
     }
 
     fun disconnect() {
-        userInitiatedDisconnect = true
+        val deviceId = sessionGuard.beginUserDisconnect()
         autoReconnectEnabled = false
         reconnectJob?.cancel()
         scanTimeoutJob?.cancel()
         streamWatchdogJob?.cancel()
+        accStartJob?.cancel()
         stopDiscoveryInternal(keepReconnect = false)
-        val deviceId = connectedDeviceId
         stopEcgStreaming()
         stopAccStreaming()
         streamingStartedForDevice = null
-        if (deviceId != null) {
+        accStartedForDevice = null
+        val target = deviceId ?: lastDesiredDeviceId
+        if (target != null) {
             try {
-                api.disconnectFromDevice(deviceId)
+                api.disconnectFromDevice(target)
             } catch (e: Exception) {
-                Log.e(TAG, "Error disconnecting device $deviceId", e)
+                Log.e(TAG, "Error disconnecting device $target", e)
             }
         }
-        connectedDeviceId = null
         _connectionState.value = BleConnectionState.Disconnected
         _currentHeartRate.value = 0
         _batteryLevel.value = 0
@@ -566,6 +652,11 @@ class PolarBleSdkWrapper(private val context: Context) {
      * Selects concrete ECG stream settings and starts 130 Hz microvolt stream.
      */
     fun startEcgStreaming(deviceId: String) {
+        startEcgStreaming(deviceId, sessionGuard.currentGeneration, isRetry = false)
+    }
+
+    private fun startEcgStreaming(deviceId: String, gen: Long, isRetry: Boolean = false) {
+        if (!sessionGuard.isConnectedTo(deviceId, gen)) return
         ecgJob?.cancel()
         ecgJob = scope.launch {
             try {
@@ -578,18 +669,26 @@ class PolarBleSdkWrapper(private val context: Context) {
                 val sensorSetting = selectEcgSetting(available)
                 Log.i(TAG, "Starting ECG stream with settings: ${sensorSetting.settings}")
                 api.startEcgStreaming(deviceId, sensorSetting).collect { polarEcgData ->
-                    handlePolarEcgData(polarEcgData)
+                    if (!sessionGuard.isConnectedTo(deviceId, gen)) return@collect
+                    handlePolarEcgData(polarEcgData, deviceId, gen)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Polar ECG streaming error: ${e.localizedMessage}", e)
-                if (connectedDeviceId == deviceId) {
+                if (isStalePmdStreamError(e)) {
+                    Log.w(TAG, "Stale PMD stream state on $deviceId; letting the stream watchdog retry after settle")
+                    watchdogPolicy.onEcgStartFailed(System.currentTimeMillis())
+                    return@launch
+                }
+                if (sessionGuard.isConnectedTo(deviceId, gen)) {
                     try {
                         val defaultSetting = PolarSensorSetting(buildDefaultEcgSettingsMap())
                         api.startEcgStreaming(deviceId, defaultSetting).collect { polarEcgData ->
-                            handlePolarEcgData(polarEcgData)
+                            if (!sessionGuard.isConnectedTo(deviceId, gen)) return@collect
+                            handlePolarEcgData(polarEcgData, deviceId, gen)
                         }
                     } catch (fallbackError: Exception) {
                         Log.e(TAG, "Fallback ECG streaming failed: ${fallbackError.localizedMessage}", fallbackError)
+                        watchdogPolicy.onEcgStartFailed(System.currentTimeMillis())
                     }
                 }
             }
@@ -597,10 +696,15 @@ class PolarBleSdkWrapper(private val context: Context) {
     }
 
     /**
-     * Starts real Polar H10 accelerometer streaming (50 Hz / 16-bit / +-8g
-     * to minimize BLE contention alongside 130 Hz ECG).
+     * Starts real Polar H10 accelerometer streaming strictly after ECG is flowing,
+     * at conservative settings to minimize PMD/BLE contention.
      */
     fun startAccStreaming(deviceId: String) {
+        startAccStreaming(deviceId, sessionGuard.currentGeneration)
+    }
+
+    private fun startAccStreaming(deviceId: String, gen: Long) {
+        if (!sessionGuard.isConnectedTo(deviceId, gen)) return
         accJob?.cancel()
         accJob = scope.launch {
             try {
@@ -608,7 +712,8 @@ class PolarBleSdkWrapper(private val context: Context) {
                 val chosen = selectConservativeAccSetting(available)
                 Log.i(TAG, "Starting ACC stream with settings: ${chosen.settings}")
                 api.startAccStreaming(deviceId, chosen).collect { accData ->
-                    handlePolarAccData(accData)
+                    if (!sessionGuard.isConnectedTo(deviceId, gen)) return@collect
+                    handlePolarAccData(accData, gen)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Polar ACC streaming unavailable: ${e.localizedMessage}")
@@ -635,10 +740,11 @@ class PolarBleSdkWrapper(private val context: Context) {
         return if (map.isNotEmpty()) PolarSensorSetting(map) else available.maxSettings()
     }
 
-    private fun handlePolarAccData(data: PolarAccelerometerData) {
+    private fun handlePolarAccData(data: PolarAccelerometerData, gen: Long) {
         try {
             val samples = data.samples
             if (samples.isEmpty()) return
+            if (!sessionGuard.isGenerationCurrent(gen) || sessionGuard.userInitiatedDisconnect) return
             val arrivalWallMs = System.currentTimeMillis()
             for (s in samples) {
                 val ts = accClockAligner.toUnixMs(s.timeStamp, arrivalWallMs)
@@ -652,12 +758,15 @@ class PolarBleSdkWrapper(private val context: Context) {
     fun stopAccStreaming() {
         accJob?.cancel()
         accJob = null
+        accStartJob?.cancel()
+        accStartJob = null
     }
 
-    private fun handlePolarEcgData(polarEcgData: PolarEcgData) {
+    private fun handlePolarEcgData(polarEcgData: PolarEcgData, deviceId: String, gen: Long) {
         try {
             val samples = polarEcgData.samples
             if (samples.isEmpty()) return
+            if (!sessionGuard.isConnectedTo(deviceId, gen)) return
 
             val arrivalWallMs = System.currentTimeMillis()
             lastEcgSampleWallMs = arrivalWallMs
@@ -673,6 +782,9 @@ class PolarBleSdkWrapper(private val context: Context) {
             }
 
             if (batch.isEmpty()) return
+
+            watchdogPolicy.onEcgSampleReceived(arrivalWallMs)
+            scheduleAccStartAfterEcg(deviceId, gen)
 
             val cur = _connectionState.value
             if (cur is BleConnectionState.Connected && !cur.isStreaming) {
@@ -730,6 +842,32 @@ class PolarBleSdkWrapper(private val context: Context) {
             }
             // Intentionally omit RANGE: H10 ECG reports samples in microvolts without a range setting.
             return PolarSensorSetting(selected)
+        }
+
+        internal fun isStalePmdStreamError(error: Throwable?): Boolean {
+            var cursor = error
+            var depth = 0
+            while (cursor != null && depth < 6) {
+                if (cursor is BleControlPointCommandError) {
+                    val code = cursor.error
+                    if (code == PmdControlPointResponse.PmdControlPointResponseCode.ERROR_ALREADY_IN_STATE ||
+                        code == PmdControlPointResponse.PmdControlPointResponseCode.ERROR_INVALID_STATE
+                    ) {
+                        return true
+                    }
+                }
+                val msg = cursor.message?.uppercase() ?: ""
+                if (msg.contains("ALREADY_IN_STATE") ||
+                    msg.contains("ALREADY IN STATE") ||
+                    msg.contains("INVALID_STATE") ||
+                    msg.contains("INVALID STATE")
+                ) {
+                    return true
+                }
+                cursor = cursor.cause
+                depth++
+            }
+            return false
         }
 
         internal fun buildDefaultEcgSettingsMap(): Map<PolarSensorSetting.SettingType, Int> = mapOf(
